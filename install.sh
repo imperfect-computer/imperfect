@@ -38,7 +38,7 @@ node=$(command -v node || true)
 if [ -z "$node" ] || ! node_ok "$node"; then
   node="$HOME/.imperfect/node/bin/node"
   if ! node_ok "$node"; then
-    say "Getting Node.js 22…"
+    say "Getting Node.js 22..."
     platform=$([ $os = mac ] && echo darwin || echo linux)
     base=https://nodejs.org/dist/latest-v22.x
     file=$(curl -fsSL "$base/SHASUMS256.txt" | awk -v p="-$platform-$arch.tar.gz" 'index($2, p) { print $2; exit }')
@@ -58,11 +58,11 @@ export PATH="$nodebin:$PATH"
 
 # The code.
 if [ -d "$dir/.git" ]; then
-  say "Updating $dir…"
+  say "Updating $dir..."
   git -C "$dir" pull --ff-only -q || die "could not update $dir (changes of your own? commit them, then run this again)"
 else
   [ -e "$dir" ] && die "$dir is there and is not imperfect: move it, or set IMPERFECT_DIR"
-  say "Getting imperfect into $dir…"
+  say "Getting imperfect into $dir..."
   git clone -q "$repo" "$dir"
 fi
 cd "$dir"
