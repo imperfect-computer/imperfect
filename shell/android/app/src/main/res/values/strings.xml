@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">imperfect</string>
+  <string name="pair_field">Paste your pairing link</string>
+  <string name="pair_button">Pair</string>
+  <string name="pair_found">Found your pairing link for %1$s. Tap Pair.</string>
+  <string name="pair_hint">Or go back to the page you got this app from and tap \u201cPair this phone\u201d.</string>
+  <string name="pair_bad">That is not a pairing link. It looks like https://your-computer/#…</string>
+  <string name="unreachable">Your computer cannot be reached.</string>
+  <string name="retry">Retry</string>
+  <string name="choose">Attach</string>
+  <string name="channel_waiting">Waiting on you</string>
+  <string name="channel_watch">Connection</string>
+  <string name="watching">Listening for your agents</string>
+  <string name="blocked_signin">Signed out: sign in to carry on.</string>
+  <string name="blocked_limit">Reached its usage limit.</string>
+  <string name="question">Asks: %1$s</string>
+  <string name="thread">A thread</string>
+</resources>

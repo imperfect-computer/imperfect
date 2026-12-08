@@ -1,0 +1,367 @@
+// The server is a view: it serves the page and relays between windows and
+// thread sockets over one WebSocket, takes uploads, serves shown files and
+// hears voice. It holds no state but the pairing secret.
+import { execFileSync, spawn } from 'node:child_process';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { connect } from 'node:net';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { createInterface } from 'node:readline';
+import { pipeline } from 'node:stream/promises';
+import { WebSocketServer } from 'ws';
+import { rpc } from './outside.mjs';
+import { alive, code, ensureThread, logPath, mimeOf, readMeta, root, sockPath, threadDir, threadsDir, validId, writeMeta } from './home.mjs';
+
+const PORT = Number(process.env.IMPERFECT_V2_PORT ?? 5070);
+const HARNESSES = ['claude', 'codex', 'grok', 'antigravity'];
+// The harnesses installed on this computer, once at start: the page offers only these for a new thread.
+const detected = (await Promise.all(HARNESSES.map(h => import(`./harness/${h}.mjs`).then(m => m.detect()).then(d => d.installed && h).catch(() => null)))).filter(Boolean);
+
+// Settings, Harnesses: each one's state and its own sign-in, started here and shown in the page (one at a time per
+// harness, 15 minutes at most). imperfect never reads or keeps a credential: the harness does all of it.
+const signins = new Map(); // harness -> { url, code, paste, error, flow }
+// Apps: the person's own, listed in $IMPERFECT_HOME/apps.json, never in this code:
+//   [{"name": "Mail", "url": "https://…", "icon": "mail.png"}, {"name": "Steam", "command": ["/path/to/steam"], "icon": "steam.png"}]
+// A url opens in the floating panel; a command runs on this computer, started by name only (never a command from the
+// page). Icons live beside it, in $IMPERFECT_HOME/apps/.
+const appList = () => { try { return JSON.parse(readFileSync(join(root, 'apps.json'), 'utf8')).filter(a => a?.name); } catch { return []; } };
+function launch(name) {
+  const run = appList().find(a => a.name === name)?.command;
+  if (!Array.isArray(run) || !run.length) throw new Error('Not one of the apps.');
+  return new Promise((ok, no) => {
+    const child = spawn(run[0], run.slice(1), { detached: true, stdio: 'ignore' });
+    child.once('spawn', () => { child.unref(); ok(); }).once('error', () => no(new Error(`${name} could not be opened.`)));
+  });
+}
+async function harnessList() {
+  return Promise.all(HARNESSES.map(async id => {
+    const m = await import(`./harness/${id}.mjs`);
+    if (!detected.includes(id) && await m.detect().then(d => d.installed, () => false)) detected.push(id); // installed since the start
+    if (!detected.includes(id)) return { id, installed: false, install: m.install };
+    const a = await m.account().catch(e => ({ signedIn: null, note: `Not known: ${e.message}` }));
+    if (a.signedIn) endSignin(id);
+    const s = signins.get(id);
+    return { id, installed: true, ...a, ...(s ? { signin: { url: s.url, code: s.code, paste: s.paste, error: s.error } } : {}) };
+  }));
+}
+function endSignin(id) { const s = signins.get(id); if (!s) return; clearTimeout(s.timer); s.flow?.close(); signins.delete(id); }
+async function signin({ harness: id, op, code }) {
+  if (!detected.includes(id)) throw new Error(`${id} is not installed here`);
+  const m = await import(`./harness/${id}.mjs`);
+  if (op === 'out') return m.signOut();
+  if (op === 'cancel') return endSignin(id);
+  if (op === 'start') {
+    endSignin(id);
+    const flow = await m.signIn(), s = { url: flow.url, code: flow.code, paste: Boolean(flow.paste), flow };
+    s.timer = setTimeout(() => endSignin(id), 15 * 60_000);
+    flow.done?.then(() => endSignin(id), e => { if (signins.get(id) === s) { s.error = e.message; s.flow = null; flow.close(); } });
+    return void signins.set(id, s);
+  }
+  const s = signins.get(id);
+  if (op !== 'code' || !s?.paste || !s.flow) throw new Error('no sign-in is waiting for a code');
+  try { await s.flow.send(String(code ?? '')); endSignin(id); }
+  catch (e) { s.error = e.message; s.flow.close(); s.flow = null; } // the harness ends its flow on a refused code
+}
+
+const secretFile = join(root, 'secret');
+if (!existsSync(secretFile)) writeFileSync(secretFile, randomBytes(24).toString('base64url') + '\n', { mode: 0o600 });
+const secret = Buffer.from(readFileSync(secretFile, 'utf8').trim());
+const same = (given, want) => { const b = Buffer.from(String(given ?? '')); return b.length === want.length && timingSafeEqual(b, want); };
+const paired = given => same(given, secret);
+// HTTP sends the secret in a header; a <video> or <img> cannot, so the page's
+// own SameSite cookie stands in for it there.
+const authorized = req => paired(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1])
+  || paired(/(?:^|;\s*)imperfect=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]);
+
+// Voice is an optional part: without its package or model it answers 501.
+const voice = await import('./voice/transcribe.mjs').then(m => m.available() ? m : null).catch(() => null);
+
+// Every thread's summary (meta.json, kept by its thread process), newest activity first.
+// Busy in its summary with no live process: it was interrupted (a restart, a crash).
+async function threads() {
+  const all = await Promise.all(readdirSync(threadsDir).map(async id => {
+    try {
+      const m = readMeta(id), live = m.busy && await alive(id, 500);
+      // Every field the thread process writes passes through (notified, limits, the next one); these are settled here.
+      return { ...m, id, title: m.title ?? null, busy: Boolean(live), doing: live ? m.doing ?? null : null,
+        interrupted: Boolean(m.interrupted || (m.busy && !live)), blocked: m.blocked ?? null, asked: m.asked ?? [], last: m.last ?? null,
+        archived: Boolean(m.archived), using: m.using ?? null, model: m.model ?? null, effort: m.effort ?? null, fast: m.fast ?? null, mode: m.mode ?? 'auto',
+        notified: m.notified ?? null, limits: m.limits ?? null };
+    } catch { return null; }
+  }));
+  return all.filter(Boolean).sort((a, b) => (b.last?.t ?? b.created) - (a.last?.t ?? a.created));
+}
+
+// The code's version, so a page knows when it is out of date: a release's VERSION file (tools/release.mjs), else the
+// commit, else package.json's.
+const version = (() => {
+  try { return readFileSync(join(code, 'VERSION'), 'utf8').trim(); } catch {}
+  try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: code, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+  catch { return JSON.parse(readFileSync(join(code, 'package.json'), 'utf8')).version; }
+})();
+
+// Asks a thread process something that has one answer line.
+function ask(id, msg, timeout = 1500) {
+  return new Promise(resolve => {
+    const s = connect(sockPath(id));
+    const done = v => { clearTimeout(timer); s.destroy(); resolve(v); };
+    const timer = setTimeout(() => done(null), timeout);
+    s.on('error', () => done(null));
+    s.on('connect', () => s.write(JSON.stringify(msg) + '\n'));
+    // readline re-emits its socket's errors: each interface needs a listener.
+    createInterface({ input: s }).on('error', () => {}).once('line', line => { try { done(JSON.parse(line)); } catch { done(null); } });
+  });
+}
+
+async function health() {
+  const running = await Promise.all(readdirSync(threadsDir).filter(id => existsSync(sockPath(id))).map(id => ask(id, { op: 'status' })));
+  return { busy: running.some(r => r?.busy) };
+}
+
+// The event at seq in a thread's log.
+async function eventAt(id, seq) {
+  let n = 0;
+  for await (const line of createInterface({ input: createReadStream(logPath(id)) })) if (++n === seq) return JSON.parse(line);
+  return null;
+}
+
+// A shown page's own folder is served under a key only the pairing secret
+// makes (the page computes it; what it shows cannot): /shown/<thread>/<seq>.<mac>/<path>.
+const mac = (thread, seq) => createHmac('sha256', secret).update(`${thread}/${seq}`).digest('hex').slice(0, 32);
+async function shownBeside(path) {
+  const [, thread, seq, key, rest] = /^\/shown\/([a-z0-9-]{1,64})\/(\d+)\.([0-9a-f]{32})\/(.*)$/.exec(path) ?? [];
+  if (!thread || !existsSync(threadDir(thread)) || !same(key, Buffer.from(mac(thread, seq)))) return null;
+  const event = await eventAt(thread, Number(seq));
+  if (event?.type !== 'shown' || event.kind !== 'page' || !event.path) return null;
+  const parts = decodeURIComponent(rest).split('/');
+  if (parts.some(p => p.startsWith('.'))) return null; // nothing hidden beside it (.git, .env)
+  const dir = realpathSync(dirname(event.path)), file = resolve(dir, ...parts);
+  return file.startsWith(dir + sep) && existsSync(file) && realpathSync(file).startsWith(dir + sep) && statSync(file).isFile() ? file : null;
+}
+
+// A file's bytes, the range asked for or whole: film plays and seeks.
+// Served files never run as imperfect's own page; a shown page's scripts run sandboxed.
+function sendFile(req, res, path, policy = 'sandbox', name = null) {
+  const size = statSync(path).size;
+  const headers = { 'content-type': mimeOf(path), 'accept-ranges': 'bytes', 'cache-control': 'no-store', 'content-security-policy': policy };
+  // Saved under its own name: an ASCII stand-in, and the real name encoded (RFC 6266); inline where the page shows it.
+  if (name) headers['content-disposition'] = `${/^(image|video|audio|text)\/|pdf|html|json/.test(headers['content-type']) ? 'inline' : 'attachment'}; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  let start = 0, end = size - 1;
+  if (m && (m[1] || m[2])) {
+    start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+    end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    if (start > end || start >= size) return res.writeHead(416, { 'content-range': `bytes */${size}` }).end();
+    res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+  } else if (policy !== 'sandbox' && /html/.test(headers['content-type'])) {
+    // A shown page draws no scrollbar either (his word, 3 Dec): one style after its doctype.
+    const page = readFileSync(path, 'utf8'), at = /^\s*<!doctype[^>]*>/i.exec(page)?.[0].length ?? 0;
+    const body = Buffer.from(`${page.slice(0, at)}<style>*{scrollbar-width:none}::-webkit-scrollbar{display:none}</style>${page.slice(at)}`);
+    return res.writeHead(200, { ...headers, 'content-length': body.length }).end(req.method === 'HEAD' ? undefined : body);
+  } else res.writeHead(200, { ...headers, 'content-length': size });
+  if (!size || req.method === 'HEAD') return res.end();
+  createReadStream(path, { start, end }).on('error', () => res.destroy()).pipe(res);
+}
+
+// The agent's browser (piece.md): a request is handed to one window and waited for: the kind he named (`window`:
+// desk or phone), newest of that kind; else the shell window he pressed or typed in last, else the newest.
+// Nothing is kept but the requests in flight.
+const BROWSE_MS = Number(process.env.IMPERFECT_BROWSE_MS) || 45_000;
+const shells = new Map(); // a shell window's send -> {kind: desk|phone, used, since}: when he last used it, the order it came in
+let hellos = 0;
+const browsing = new Map(); // request id -> {to, done}
+function browse({ window: kind, ...action }) {
+  if (kind !== undefined && !['desk', 'phone'].includes(kind)) return Promise.resolve({ status: 400, error: 'window is desk or phone' });
+  const [to] = [...shells].filter(([, s]) => !kind || s.kind === kind).sort(([, a], [, b]) => (kind ? 0 : b.used - a.used) || b.since - a.since)[0] ?? [];
+  if (!to) return Promise.resolve({ status: 503, error: kind ? `No ${kind} window of imperfect with a browser is open: the ${kind === 'desk' ? 'desk' : 'phone'} app must be open.` : 'No imperfect window with a browser is open: the desk app or the phone app must be open.' });
+  const id = randomUUID();
+  return new Promise(resolve => {
+    const timer = setTimeout(() => done({ status: 504, error: `The window did not answer within ${Math.round(BROWSE_MS / 1000)} seconds.` }), BROWSE_MS);
+    const done = r => { clearTimeout(timer); browsing.delete(id); resolve(r); };
+    browsing.set(id, { to, done });
+    to({ ...action, op: 'browse', id });
+  });
+}
+// upload: files from this computer, under the home folder, sent inline to the window (base64), 50 MB at most.
+function uploads({ path, paths }) {
+  const list = paths ?? (path === undefined ? [] : [path]), home = realpathSync(homedir());
+  if (!Array.isArray(list) || !list.length || !list.every(p => typeof p === 'string' && p)) throw new Error('upload needs path or paths');
+  let total = 0;
+  return list.map(p => {
+    let file;
+    try { file = realpathSync(resolve(p)); } catch { throw new Error(`No file ${p}`); }
+    if (!file.startsWith(home + sep)) throw new Error(`${p} is not under the home folder`);
+    if (!statSync(file).isFile()) throw new Error(`${p} is not a file`);
+    if ((total += statSync(file).size) > 50e6) throw new Error('more than 50 MB at once');
+    return { name: basename(file), type: mimeOf(file), data: readFileSync(file).toString('base64') };
+  });
+}
+async function body(req, limit = 1e6) {
+  let all = '';
+  for await (const chunk of req) { all += chunk; if (all.length > limit) throw new Error('too large'); }
+  return all;
+}
+
+const json = (res, status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+
+const http = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x'), path = url.pathname, thread = url.searchParams.get('thread');
+  if (path === '/health') return json(res, 200, await health());
+  // The page: plain files in page/, nothing above it.
+  const own = join(code, 'page', path === '/' ? 'index.html' : path);
+  if (req.method === 'GET' && /^\/[\w./-]*$/.test(path) && !path.includes('..') && existsSync(own) && statSync(own).isFile())
+    return res.writeHead(200, { 'content-type': mimeOf(own), 'cache-control': 'no-cache' }).end(readFileSync(own));
+  if (path.startsWith('/shown/')) {
+    const file = await shownBeside(path).catch(() => null);
+    return file ? sendFile(req, res, file, 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads') : res.writeHead(404).end();
+  }
+  // imperfect's own MCP, for agents outside it (outside.mjs): the secret in the header only, never the page's cookie.
+  if (path === '/mcp') {
+    if (!paired(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1])) return res.writeHead(401).end();
+    if (req.method !== 'POST') return res.writeHead(405, { allow: 'POST' }).end(); // no stream to open: every answer is plain JSON
+    let msg;
+    try { msg = JSON.parse(await body(req)); } catch { return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+    const answer = await rpc(msg, { threads, harnesses: detected });
+    return answer ? json(res, 200, answer) : res.writeHead(202).end();
+  }
+  if (!authorized(req)) return res.writeHead(401).end();
+  try {
+    if (['/upload', '/file'].includes(path) && (!validId(thread) || !existsSync(threadDir(thread)))) return json(res, 404, { error: 'no such thread' });
+    if (path === '/upload' && req.method === 'PUT') {
+      const dir = join(threadDir(thread), 'uploads');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const name = basename(url.searchParams.get('name') ?? '').replace(/[^\w.+-]+/g, '_').slice(-120) || 'file';
+      const file = join(dir, `${randomUUID().slice(0, 8)}-${name}`);
+      try { await pipeline(req, createWriteStream(file, { flags: 'wx', mode: 0o600 })); } catch (e) { try { unlinkSync(file); } catch {} throw e; }
+      return json(res, 200, { path: file });
+    }
+    if (path === '/file' && ['GET', 'HEAD'].includes(req.method)) {
+      // Only what a `shown` event names, or an upload of that thread: never any other path.
+      const upload = url.searchParams.get('upload');
+      const event = upload ? null : await eventAt(thread, Number(url.searchParams.get('seq')));
+      const file = upload ? join(threadDir(thread), 'uploads', basename(upload)) : event?.type === 'shown' ? event.path : null;
+      if (!file || !existsSync(file) || !statSync(file).isFile()) return json(res, 404, { error: 'nothing shown there' });
+      return sendFile(req, res, file, 'sandbox', upload ? basename(file).replace(/^[0-9a-f]{8}-/, '') : basename(file));
+    }
+    if (path === '/browse' && req.method === 'POST') {
+      let action;
+      try { action = JSON.parse(await body(req)); } catch { return json(res, 400, { error: 'the body must be the action, as JSON' }); }
+      if (typeof action?.action !== 'string') return json(res, 400, { error: 'no action' });
+      if (action.action === 'upload') try { action.files = uploads(action); } catch (e) { return json(res, 400, { error: e.message }); }
+      const { status = 200, ...r } = await browse(action);
+      return json(res, status, r);
+    }
+    if (path === '/harnesses' && req.method === 'GET') return json(res, 200, await harnessList());
+    if (path === '/apps' && req.method === 'GET') return json(res, 200, appList().map(({ name, url, icon, command }) => ({ name, url, icon, program: Boolean(command) })));
+    if (path.startsWith('/apps/') && req.method === 'GET') {
+      const file = join(root, 'apps', basename(path));
+      return existsSync(file) ? sendFile(req, res, file, 'sandbox') : res.writeHead(404).end();
+    }
+    if (path === '/launch' && req.method === 'POST') {
+      let error = null;
+      try { await launch(JSON.parse(await body(req)).app); } catch (e) { error = e.message; }
+      return json(res, error ? 400 : 200, { error });
+    }
+    if (path === '/signin' && req.method === 'POST') {
+      let error = null;
+      try { await signin(JSON.parse(await body(req))); } catch (e) { error = e.message; }
+      return json(res, error ? 400 : 200, { error, harnesses: await harnessList() });
+    }
+    // The phone app's own update (tools/publish-android.mjs puts it there): 404 until one is published.
+    if (['/app/android.json', '/app/android.apk'].includes(path) && ['GET', 'HEAD'].includes(req.method)) {
+      const file = join(root, 'app', basename(path));
+      return existsSync(file) ? sendFile(req, res, file, 'sandbox') : json(res, 404, { error: 'no app published' });
+    }
+    if (path === '/transcribe' && req.method === 'POST') {
+      if (!voice) return json(res, 501, { error: 'voice is not installed on this computer (sherpa-onnx-node, ffmpeg and the model in ~/.imperfect/models)' });
+      return json(res, 200, await voice.hear(req));
+    }
+    res.writeHead(404).end();
+  } catch (e) { if (!res.headersSent) json(res, 500, { error: e.message }); else res.destroy(); }
+});
+
+// One window: its own socket to each thread it watches or speaks to.
+// Commands are sent once and never replayed.
+const windows = new Set();
+function window(ws) {
+  const sockets = new Map();
+  const send = obj => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
+  async function socket(id) {
+    if (sockets.has(id)) return sockets.get(id);
+    await ensureThread(id);
+    const s = connect(sockPath(id));
+    sockets.set(id, s);
+    s.on('error', () => {});
+    s.on('close', () => { if (sockets.get(id) !== s) return; sockets.delete(id); send({ op: 'closed', thread: id }); });
+    createInterface({ input: s }).on('error', () => {}).on('line', line => {
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      send(msg.seq ? { op: 'event', thread: id, event: msg } : { ...msg, thread: id });
+    });
+    await new Promise((ok, fail) => { s.once('connect', ok); s.once('error', fail); });
+    return s;
+  }
+  // The first message says hello with the secret, within five seconds, or the window is closed.
+  let hello = false;
+  const shut = setTimeout(() => ws.close(4001, 'hello'), 5000);
+  ws.on('close', () => {
+    clearTimeout(shut); windows.delete(send); shells.delete(send);
+    for (const r of browsing.values()) if (r.to === send) r.done({ status: 502, error: 'The window closed before it answered.' });
+    for (const s of sockets.values()) s.destroy(); });
+  ws.on('message', async data => {
+    let msg;
+    try { msg = JSON.parse(data); } catch { msg = null; }
+    if (!hello) {
+      if (msg?.op !== 'hello' || !paired(msg.secret)) return ws.close(4001, 'hello');
+      hello = true; clearTimeout(shut); windows.add(send);
+      if (msg.shell) shells.set(send, { kind: msg.shell === 'phone' ? 'phone' : 'desk', used: 0, since: ++hellos }); // a shell's web view: it can carry the agent's browser
+      return send({ op: 'hello', voice: Boolean(voice), version, harnesses: detected });
+    }
+    if (!msg) return send({ op: 'error', message: 'bad json' });
+    if (msg.op === 'used') { if (shells.has(send)) shells.get(send).used = Date.now(); return; }
+    if (msg.op === 'browsed') { const r = browsing.get(msg.id); if (r?.to === send) r.done(msg.error ? { status: 502, error: String(msg.error) } : { result: msg.result }); return; }
+    try {
+      if (msg.op === 'threads') return send({ op: 'threads', threads: await threads() });
+      if (msg.op === 'new') {
+        if (!HARNESSES.includes(msg.harness)) throw new Error(`unknown harness ${msg.harness}`);
+        const id = randomUUID().slice(0, 8);
+        mkdirSync(threadDir(id), { recursive: true });
+        // Chosen before the first message (the page's ⋯ on a new thread): model, effort, mode, name.
+        const pick = Object.fromEntries(['model', 'effort', 'title'].filter(k => typeof msg[k] === 'string' && msg[k]).map(k => [k, msg[k]]));
+        if (typeof msg.fast === 'boolean') pick.fast = msg.fast;
+        writeMeta(id, { harness: msg.harness, cwd: msg.cwd || process.env.HOME, mode: msg.mode === 'ask' ? 'ask' : 'auto', ...pick, created: Date.now() });
+        return send({ op: 'created', thread: id, ref: msg.ref });
+      }
+      if (!['sub', 'read', 'prompt', 'interrupt', 'respond', 'dismiss', 'set'].includes(msg.op)) throw new Error(`unknown op ${msg.op}`);
+      if (!validId(msg.thread) || !existsSync(threadDir(msg.thread))) throw new Error(`no thread ${msg.thread}`);
+      const { thread, ...rest } = msg;
+      if (msg.op === 'sub') { sockets.get(thread)?.destroy(); sockets.delete(thread); } // a fresh replay on a fresh socket
+      (await socket(thread)).write(JSON.stringify(rest) + '\n');
+    } catch (e) { send({ op: 'error', thread: msg.thread, message: e.message }); }
+  });
+}
+
+// Any summary changed: every window gets the list again. Each thread's folder
+// is watched on its own: a recursive watch on Linux follows a file's inode,
+// and meta.json is replaced (renamed over) at every change.
+let soon = null;
+const changed = () => { soon ??= setTimeout(async () => { soon = null; const list = await threads(); for (const send of windows) send({ op: 'threads', threads: list }); }, 100); };
+const watched = new Set();
+function watchAll() {
+  for (const id of readdirSync(threadsDir)) {
+    if (watched.has(id)) continue;
+    watched.add(id);
+    try { watch(threadDir(id), (_, file) => { if (file === 'meta.json') changed(); }).on('error', () => watched.delete(id)); } catch { watched.delete(id); }
+  }
+}
+watch(threadsDir, () => { watchAll(); changed(); });
+watchAll();
+
+const wss = new WebSocketServer({ noServer: true });
+http.on('upgrade', (req, sock, head) => {
+  if (new URL(req.url, 'http://x').pathname !== '/ws') { sock.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
+  wss.handleUpgrade(req, sock, head, ws => window(ws));
+});
+http.listen(PORT, '127.0.0.1', () => console.log(`imperfect v2 on http://127.0.0.1:${http.address().port}/ (open it with #<secret>, the secret is in ${secretFile}); voice ${voice ? 'on' : 'off'}`));

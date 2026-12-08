@@ -1,0 +1,212 @@
+// What Grok Build and Antigravity share: the Agent Client Protocol (JSON-RPC, one message a line, over stdio) and one
+// session driven through it. Each harness file says what is its own (how it signs in, where its rules go, its extra
+// messages); everything else is here.
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+
+// The harness's ACP server, started for one thread. Every line in and out is recorded when IMPERFECT_RECORD names a
+// file (the replay tests' fixtures).
+export function acpServer(name, command, args) {
+  return ({ onMessage, onExit }) => {
+    const record = process.env.IMPERFECT_RECORD ? f => appendFileSync(process.env.IMPERFECT_RECORD, JSON.stringify(f) + '\n') : () => {};
+    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'] });
+    const waiting = new Map();
+    let seq = 0, buffer = '', ended = null;
+    const end = error => {
+      if (ended) return;
+      ended = error;
+      for (const { reject } of waiting.values()) reject(error);
+      waiting.clear();
+      onExit(error);
+    };
+    child.on('error', () => end(new Error(`${name} could not start`)));
+    child.on('exit', () => end(new Error(`${name} stopped`)));
+    child.stdin.on('error', () => {});
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      buffer += chunk;
+      for (let at; (at = buffer.indexOf('\n')) >= 0;) {
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 1);
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        record({ in: msg });
+        if (msg.method) onMessage(msg);
+        else if (waiting.has(msg.id)) {
+          const { resolve, reject } = waiting.get(msg.id);
+          waiting.delete(msg.id);
+          // The reason may be in `data` (Grok: "Authentication required" / "no auth method id provided").
+          msg.error ? reject(new Error([msg.error.message || `${name} refused`, typeof msg.error.data === 'string' && msg.error.data].filter(Boolean).join(': '))) : resolve(msg.result);
+        }
+      }
+    });
+    const write = msg => { if (!ended) { record({ out: msg }); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n'); } };
+    return {
+      request: (method, params = {}) => ended ? Promise.reject(ended) : new Promise((resolve, reject) => {
+        const rpc = ++seq;
+        waiting.set(rpc, { resolve, reject });
+        write({ id: rpc, method, params });
+      }),
+      notify: (method, params) => write({ method, params }),
+      respond: (rpc, result) => write({ id: rpc, result }),
+      refuse: (rpc, message) => write({ id: rpc, error: { code: -32601, message } }),
+      close() { if (ended) return; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 2000).unref(); end(new Error(`${name} closed`)); },
+    };
+  };
+}
+
+// Words come in chunks; they are one message once anything else happens.
+export function said(ctx) {
+  const whole = ctx.saying;
+  ctx.saying = null;
+  return whole?.text.trim() ? [whole] : [];
+}
+// A tool call is named first, then described by its updates. `started` turns the first and the update into one event.
+const startedPlain = (first, u) => ({ type: 'tool.started', id: first.toolCallId, name: first.title ?? first.kind ?? 'tool', title: u.title ?? first.title ?? '', input: first.rawInput ?? {} });
+const outputOf = u => (u.content ?? []).map(c => c.type === 'diff' ? c.path : c.content?.text ?? '').filter(Boolean).join('\n') || String(u.rawOutput?.output?.OkayOutput ?? u.rawOutput?.output?.Error ?? u.rawOutput?.output ?? '');
+
+// One session/update as log events.
+export function acpEvents(u, ctx, { started = startedPlain, more = () => [] } = {}) {
+  switch (u.sessionUpdate) {
+    case 'agent_message_chunk': case 'agent_thought_chunk': {
+      const type = u.sessionUpdate === 'agent_message_chunk' ? 'message' : 'thinking';
+      const out = ctx.saying && ctx.saying.type !== type ? said(ctx) : [];
+      ctx.saying ??= type === 'message' ? { type, role: 'assistant', text: '' } : { type, text: '' };
+      ctx.saying.text += u.content?.text ?? '';
+      return out;
+    }
+    case 'tool_call': {
+      (ctx.calls ??= new Map()).set(u.toolCallId, u);
+      const out = said(ctx);
+      // A call that arrives already settled has no update to wait for.
+      if (['completed', 'failed'].includes(u.status)) out.push(...acpEvents({ ...u, sessionUpdate: 'tool_call_update' }, ctx, { started, more }));
+      return out;
+    }
+    case 'tool_call_update': {
+      const out = said(ctx), first = ctx.calls?.get(u.toolCallId);
+      if (first) { ctx.calls.delete(u.toolCallId); out.push(started(first, u)); }
+      if (['completed', 'failed'].includes(u.status)) out.push({ type: 'tool.ended', id: u.toolCallId, status: u.status === 'failed' ? 'error' : 'ok', output: outputOf(u) });
+      return out;
+    }
+    // The context in use, where the harness says it (ACP's usage_update).
+    case 'usage_update': return u.used != null ? [...said(ctx), { type: 'usage', context: { used: u.used, size: u.size ?? null } }] : [];
+    default: return more(u, ctx);
+  }
+}
+
+const toAcp = b => b.type === 'image' ? { type: 'image', mimeType: b.mimeType, data: b.data } : { type: 'text', text: String(b.text ?? '') };
+export const mcpServers = mcp => mcp ? [{ name: 'imperfect', command: mcp.command, args: mcp.args ?? [], env: Object.entries(mcp.env ?? {}).map(([name, value]) => ({ name, value })) }] : [];
+
+// One thread's session in the harness, behind imperfect's adapter contract. `h` is what the harness has of its own:
+//   id, name, server            its id, the name it is called in notices, its ACP server (acpServer(...))
+//   authenticate(current, hello) the sign-in it already holds, or nothing
+//   session({cwd, mode, mcp})   the params of session/new and session/resume
+//   started, more               how its tool calls are named; its own session updates
+//   methods                     the notification methods that carry its updates (beyond session/update)
+//   asks                        its own requests to the client: method -> (params, reply) -> event | undefined
+//   settle(current, sessionId, want, set, emit) model, effort and mode, where they changed
+//   autoAllow                   permission requests are answered "allow" by imperfect itself in mode auto
+export function openAcp(h, { resume, cwd, model, effort, mode = 'auto', mcp, emit, server: makeServer = h.server }) {
+  const ctx = {}, shape = { started: h.started, more: h.more };
+  let server = null, sessionId = resume ?? null, opened = null, chain = Promise.resolve(), sending = 0, models = [], set = {};
+  const waiting = new Map(); // question or permission id -> answer(answer); null cancels
+
+  function cancel() {
+    for (const [qid, answerIt] of waiting) { waiting.delete(qid); emit({ type: 'answered', id: qid, answer: null, cancelled: true }); answerIt(null); }
+  }
+  function connect() {
+    if (server) return server;
+    const current = server = makeServer({
+      onMessage: msg => { if (server === current) absorb(msg); },
+      // A turn in flight ends with its own request, which the harness's exit refuses.
+      onExit: () => { if (server === current) { server = null; opened = null; cancel(); } },
+    });
+    return current;
+  }
+
+  // The session, live in this harness: started, or resumed by its id (resuming replays nothing).
+  function thread() {
+    return opened ??= (async () => {
+      const current = connect();
+      const hello = await current.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'imperfect', title: 'imperfect', version: '2' } });
+      await h.authenticate?.(current, hello);
+      const params = h.session({ cwd, mode, mcp });
+      const r = sessionId ? await current.request('session/resume', { sessionId, ...params }) : await current.request('session/new', params);
+      sessionId = r.sessionId ?? sessionId;
+      models = r.models?.availableModels ?? [];
+      set = { mode, model: r.models?.currentModelId, options: r.configOptions ?? [] };
+      emit({ type: 'thread.started', harness: h.id, model: set.model ?? model, cwd, session: sessionId, ...(resume ? { resumed: true } : {}) });
+      return current;
+    })().catch(e => { opened = null; throw e; });
+  }
+
+  function absorb(msg) {
+    const p = msg.params ?? {};
+    if (msg.id != null) return ask(msg);
+    // A sub-agent's session may report through the same server: only this one's updates count.
+    if (p.sessionId !== sessionId || !['session/update', ...(h.methods ?? [])].includes(msg.method)) return;
+    for (const e of acpEvents(p.update ?? {}, ctx, shape)) emit(e);
+  }
+
+  // What the harness asks: an approval, or a request of its own.
+  function ask({ id: rpc, method, params = {} }) {
+    const qid = randomUUID();
+    if (method === 'session/request_permission') {
+      const pick = kinds => kinds.map(k => params.options?.find(o => o.kind === k)?.optionId).find(Boolean);
+      const reply = answer => server?.respond(rpc, { outcome: answer == null ? { outcome: 'cancelled' } : { outcome: 'selected', optionId: pick(answer === 'allow' ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always']) } });
+      if (h.autoAllow && mode === 'auto') return reply('allow');
+      waiting.set(qid, reply);
+      return emit({ type: 'permission.asked', id: qid, title: `${params.toolCall?.title ?? `Let ${h.name} do this`}?`, options: ['allow', 'deny'] });
+    }
+    const own = h.asks?.[method];
+    if (own) { const event = own(params, answerIt => waiting.set(qid, answerIt), result => server?.respond(rpc, result)); if (event) return emit({ ...event, id: qid }); }
+    server?.refuse(rpc, `imperfect does not answer ${method}`);
+  }
+
+  // One prompt after another: a later one waits its turn (neither harness takes one mid-turn).
+  function send(blocks) {
+    return async () => {
+      let r, error;
+      try {
+        const current = await thread();
+        await h.settle(current, sessionId, { model, effort, mode, cwd, mcp }, set, emit);
+        r = await current.request('session/prompt', { sessionId, prompt: blocks.map(toAcp) });
+      } catch (e) { error = e.message; }
+      for (const e of said(ctx)) emit(e);
+      const used = r?._meta?.totalTokens;
+      if (used) emit({ type: 'usage', context: { used, size: models.find(m => m.modelId === r._meta.modelId)?._meta?.totalContextTokens ?? null } });
+      if (error) emit({ type: 'notice', level: 'error', text: error });
+      else if (!['end_turn', 'cancelled'].includes(r?.stopReason)) emit({ type: 'notice', level: 'warn', text: `${h.name} stopped: ${r?.stopReason}` });
+      emit(error ? { type: 'turn.ended', reason: 'error', error } : { type: 'turn.ended', reason: r?.stopReason === 'cancelled' ? 'interrupted' : 'done' });
+    };
+  }
+
+  return {
+    prompt(blocks) {
+      const queued = sending > 0;
+      sending++;
+      chain = chain.then(send(blocks)).finally(() => { sending--; });
+      return { queued };
+    },
+    interrupt() {
+      if (!server || !sessionId || !sending) return;
+      server.notify('session/cancel', { sessionId });
+      cancel();
+    },
+    respond(qid, answer) {
+      const answerIt = waiting.get(qid);
+      if (!answerIt) return;
+      waiting.delete(qid);
+      emit({ type: 'answered', id: qid, answer });
+      answerIt(answer);
+    },
+    set(change) {
+      if (change.model) model = change.model;
+      if (change.effort) effort = change.effort;
+      if (change.mode) mode = change.mode;
+    },
+    busy: () => sending > 0 || waiting.size > 0,
+    async close() { const s = server; server = null; s?.close(); },
+  };
+}

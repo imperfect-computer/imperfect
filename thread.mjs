@@ -1,0 +1,279 @@
+// One thread: a harness behind its adapter, the log it alone writes, its
+// summary in meta.json, and the socket windows and its kernel tools reach it
+// on. Run as `node thread.mjs <id>`, detached from whoever started it
+// (home.mjs ensureThread).
+import { randomUUID } from 'node:crypto';
+import { chmodSync, closeSync, existsSync, ftruncateSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { isAbsolute, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { alive, code, kindOf, root, logPath, mimeOf, readMeta, sockPath, validId, writeMeta } from './home.mjs';
+
+const id = process.argv[2];
+if (!validId(id)) { console.error('usage: node thread.mjs <id>'); process.exit(2); }
+
+// The socket's bind is the lock: of two starts, one binds and the other finds
+// it answering and leaves. Only a socket nobody answers on is removed.
+const subs = new Set();
+let lastActive = Date.now(), ready;
+const started = new Promise(r => { ready = r; });
+const server = createServer(socket => {
+  socket.on('error', () => {});
+  socket.on('close', () => { subs.delete(socket); lastActive = Date.now(); });
+  createInterface({ input: socket }).on('error', () => {}).on('line', line => started.then(() => {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return socket.write('{"op":"error","message":"bad json"}\n'); }
+    Promise.resolve().then(() => handle(socket, msg)).catch(e => socket.write(JSON.stringify({ op: 'error', message: e.message }) + '\n'));
+  }));
+});
+const bind = () => new Promise((ok, fail) => { server.once('error', fail); server.listen(sockPath(id), () => { server.off('error', fail); ok(); }); });
+try { await bind(); } catch (e) {
+  if (e.code !== 'EADDRINUSE' || await alive(id)) process.exit(0);
+  try { unlinkSync(sockPath(id)); } catch {}
+  try { await bind(); } catch { process.exit(0); }
+}
+chmodSync(sockPath(id), 0o600);
+
+// Each thread records its harness's raw stream to a file of its own (fixtures).
+if (process.env.IMPERFECT_RECORD_DIR) process.env.IMPERFECT_RECORD = `${process.env.IMPERFECT_RECORD_DIR}/${id}.jsonl`;
+const IDLE_MS = Number(process.env.IMPERFECT_IDLE_MS) || 10 * 60_000;
+const LIMIT_MARGIN_MS = Number(process.env.IMPERFECT_LIMIT_MARGIN_MS) || 30_000;
+const meta = readMeta(id);
+const adapter = await import(process.env.IMPERFECT_ADAPTER || `./harness/${meta.harness}.mjs`);
+
+// The log: one event a line, seq = its line number. A line cut short by a
+// crash is dropped so the numbering stays true.
+function readLines() {
+  let text = '';
+  try { text = readFileSync(logPath(id), 'utf8'); } catch {}
+  const whole = text.slice(0, text.lastIndexOf('\n') + 1);
+  return { whole, lines: whole ? whole.slice(0, -1).split('\n') : [] };
+}
+const fd = openSync(logPath(id), 'a+');
+const { whole, lines } = readLines();
+ftruncateSync(fd, Buffer.byteLength(whole));
+let seq = lines.length;
+
+// A harness's own questions die with the process that held them; the agent's stay open.
+meta.asked = (meta.asked ?? []).filter(q => q.by === 'agent');
+meta.busy = false;
+meta.doing = null;
+writeMeta(id, meta);
+// A log that ends mid-turn was cut off (the computer restarted, or the process died): say so.
+const cut = (() => { for (let i = lines.length - 1; i >= 0; i--) { const t = JSON.parse(lines[i]).type; if (t === 'turn.ended') return false; if (t === 'prompt') return true; } return false; })();
+
+function emit(event) {
+  const line = { seq: ++seq, t: Date.now(), ...event };
+  writeSync(fd, JSON.stringify(line) + '\n');
+  for (const s of subs) s.write(JSON.stringify(line) + '\n');
+  lastActive = Date.now();
+  if (meta.doing) meta.doing.at = line.t; // when it last said anything: "quiet for N min"
+  if (summarize(line) | track(line)) writeMeta(id, meta);
+  limitWait(line);
+  return line;
+}
+
+// The summary windows list threads by: title, busy, open questions, the latest message.
+// A blocker that needs him: signed out, or a limit that will not lift by itself.
+const SIGNED_OUT = /not logged in|log ?in\b|sign(?:ed)? ?in|invalid api key|unauthori[sz]ed|\b401\b|authenticat|not using a Claude subscription/i;
+function summarize(e) {
+  if (e.type === 'thread.started') { meta.using = e.model ?? null; if (e.session) meta.session = e.session; }
+  // His own message answers the agent's open questions in words (offers wait until answered or discarded).
+  else if (e.type === 'prompt' && [null, 'page'].includes(e.from ?? null) && meta.asked.some(q => q.by === 'agent' && !q.offer)) { meta.asked = meta.asked.filter(q => q.by !== 'agent' || q.offer); return summarize(e) || true; }
+  // A prompt (his, an agent's, a carry or a limit's "continue") takes the thread up again: whatever held it apart ends.
+  else if (e.type === 'prompt' && (meta.blocked || meta.interrupted || meta.archived)) { meta.blocked = meta.interrupted = null; meta.archived = false; return summarize(e) || true; }
+  else if (e.type === 'usage' && e.limit && !e.resets) meta.blocked = { seq: e.seq, kind: 'limit' };
+  // The harness's own windows; one it did not name this time stays until its reset passes.
+  // The plan, when the harness names it, is kept until it names another.
+  else if (e.type === 'usage' && e.limits) {
+    const plan = e.plan ?? meta.limits?.plan;
+    meta.limits = { t: e.t, windows: [...e.limits, ...(meta.limits?.windows ?? []).filter(w => w.resets > e.t && !e.limits.some(l => l.name === w.name))], ...(plan ? { plan } : {}) };
+  }
+  else if (e.type === 'notify') meta.notified = { seq: e.seq, title: e.title, body: e.body, t: e.t };
+  else if ((e.type === 'turn.ended' && e.reason === 'error' || e.type === 'notice' && e.level === 'error') && SIGNED_OUT.test(e.error ?? e.text ?? '')) meta.blocked = { seq: e.seq, kind: 'signin' };
+  else if (e.type === 'prompt' && !meta.title) meta.title = e.blocks.map(b => b.text ?? '').join(' ').trim().split(/\s+/).slice(0, 8).join(' ').slice(0, 80);
+  else if (e.type === 'message') meta.last = { seq: e.seq, t: e.t, text: e.text.slice(0, 200) };
+  else if (e.type === 'question.asked') meta.asked.push({ id: e.id, question: e.questions[0]?.question ?? '', options: e.questions[0]?.options ?? [], seq: e.seq, by: e.by ?? 'harness', ...(e.offer ? { offer: true } : {}) });
+  else if (e.type === 'permission.asked') meta.asked.push({ id: e.id, question: e.title, options: e.options.map(label => ({ label })), seq: e.seq, by: 'harness' });
+  else if (e.type === 'answered') meta.asked = meta.asked.filter(q => q.id !== e.id);
+  else return false;
+  return true;
+}
+// What it is doing now, for the working line: the current step, since when
+// (his prompt), and the sub-agents and background jobs running.
+const short = name => name.replace(/^mcp__\w+?__/, '');
+function track(e) {
+  const d = meta.doing;
+  if (e.type === 'prompt') { if (d) return false; meta.doing = { text: 'thinking', since: e.t, agents: [], jobs: [] }; return true; }
+  if (!d) return false;
+  if (e.type === 'tool.started' && !e.parent) { d.text = e.title && e.title !== e.name ? `${short(e.name)}: ${e.title}` : short(e.name); d.tool = e.id; }
+  else if (e.type === 'tool.ended' && e.id === d.tool) { d.text = 'thinking'; d.tool = null; }
+  else if (e.type === 'subagent.started') d.agents.push({ id: e.id, title: e.title, since: e.t });
+  else if (e.type === 'job.started') d.jobs.push({ id: e.id, title: e.title, since: e.t });
+  else if (e.type === 'subagent.ended') d.agents = d.agents.filter(a => a.id !== e.id);
+  else if (e.type === 'job.ended') d.jobs = d.jobs.filter(j => j.id !== e.id);
+  else if (e.type === 'question.asked' && e.by !== 'agent' || e.type === 'permission.asked') d.text = 'waiting for your answer';
+  else if (e.type === 'answered') d.text = 'thinking';
+  else if (e.type === 'turn.ended') { if (d.agents.length || d.jobs.length) d.text = null; else meta.doing = null; }
+  else return false;
+  return true;
+}
+// Busy is no event: it is looked at every second.
+setInterval(() => {
+  const busy = session.busy();
+  if (busy === meta.busy && (busy || !meta.doing)) return;
+  meta.busy = busy;
+  if (!busy) meta.doing = null;
+  writeMeta(id, meta);
+}, 1000).unref();
+// While it works, when it last said anything is written at least once a minute,
+// so a silence of two minutes is never claimed wrongly.
+let saidAt = 0;
+setInterval(() => {
+  const d = meta.doing;
+  if (d?.at && d.at !== saidAt && Date.now() - saidAt > 60_000) { saidAt = d.at; writeMeta(id, meta); }
+}, 1000).unref();
+
+// A usage limit that ends a turn, with its reset known: "continue" by itself
+// just after it (v1 limit-wait.mjs). Any other end of a turn ends the wait.
+let limit = { resets: null, timer: null };
+function limitWait(e) {
+  if (e.type === 'usage' && e.limit) limit.resets = e.resets ?? null;
+  if (e.type !== 'turn.ended') return;
+  clearTimeout(limit.timer);
+  limit.timer = e.reason === 'limit' && limit.resets
+    ? setTimeout(() => { limit.timer = null; say([{ type: 'text', text: 'continue' }], 'limit'); }, Math.max(0, limit.resets - Date.now()) + LIMIT_MARGIN_MS)
+    : null;
+  limit.resets = null;
+}
+
+const session = adapter.open({
+  resume: meta.session ?? null, cwd: meta.cwd, model: meta.model ?? null,
+  effort: meta.effort ?? null, fast: meta.fast ?? null, mode: meta.mode ?? 'auto', emit,
+  mcp: { command: process.execPath, args: [join(code, 'tools', 'mcp.mjs'), id], env: { IMPERFECT_HOME: root } },
+  // The harness says which kernel tools it loaded; a missing one is said plainly.
+  loaded: names => {
+    const missing = ['show', 'ask', 'notify', 'browser'].filter(n => !names.includes(n));
+    if (missing.length) emit({ type: 'notice', level: 'warn', text: `The harness did not load imperfect's ${missing.join(', ')} tool${missing.length > 1 ? 's' : ''}.` });
+  },
+});
+
+// ref: the window's own name for what it sent, so it knows its words came back.
+// voice: the recording the words were heard from, kept with them.
+function say(blocks, from, files, { ref, voice } = {}) {
+  const { queued } = session.prompt(blocks) ?? {};
+  const logged = blocks.map(b => b.type === 'image' ? { type: 'image', mimeType: b.mimeType, path: b.path } : b);
+  emit({ type: 'prompt', blocks: logged, from: from ?? null, ...(files?.length ? { files } : {}), ...(queued ? { queued: true } : {}),
+    ...(ref ? { ref: String(ref) } : {}), ...(voice ? { voice: String(voice) } : {}) });
+}
+
+// Uploaded pictures go to the harness as pictures; other files by their path (as v1).
+function withFiles(blocks, files) {
+  const out = [...blocks], named = [];
+  for (const path of files) {
+    if (mimeOf(path).startsWith('image/') && !path.endsWith('.svg') && statSync(path).size < 5e6) out.push({ type: 'image', mimeType: mimeOf(path), data: readFileSync(path, 'base64'), path });
+    else named.push(`[uploaded: ${path}]`);
+  }
+  if (named.length) out.push({ type: 'text', text: named.join('\n') });
+  return out;
+}
+
+// The kernel tools (tools/mcp.mjs hands their calls here): each is an event.
+function tool(name, args = {}) {
+  if (name === 'show') {
+    if (args.url) { emit({ type: 'shown', url: String(args.url), kind: 'page', title: args.title ?? null }); return 'shown'; }
+    const path = isAbsolute(String(args.path ?? '')) ? args.path : resolve(meta.cwd, String(args.path ?? ''));
+    if (!args.path || !existsSync(path) || !statSync(path).isFile()) throw new Error(`no file at ${path}`);
+    emit({ type: 'shown', path, kind: kindOf(path), title: args.title ?? null });
+    return 'shown';
+  }
+  if (name === 'ask') {
+    if (!args.question) throw new Error('ask needs a question');
+    const options = (Array.isArray(args.options) ? args.options : []).map(o => typeof o === 'string' ? { label: o } : o);
+    emit({ type: 'question.asked', id: randomUUID(), questions: [{ question: String(args.question), options }], by: 'agent', ...(args.offer ? { offer: true } : {}) });
+    return 'asked; carry on, the answer will arrive as a message';
+  }
+  if (name === 'notify') { emit({ type: 'notify', title: String(args.title ?? ''), body: String(args.body ?? '') }); return 'sent'; }
+  throw new Error(`no tool ${name}`);
+}
+
+function respond(qid, answer) {
+  const asked = meta.asked.find(q => q.id === qid && q.by === 'agent');
+  if (!asked) return session.respond(qid, answer);
+  const text = typeof answer === 'string' ? answer : JSON.stringify(answer);
+  emit({ type: 'answered', id: qid, answer });
+  say([{ type: 'text', text: `Answer to "${asked.question}": ${text}` }], 'answer');
+}
+
+// Discarded from the board without an answer: a question (the harness's own hears no), or what stopped the thread.
+function dismiss(qid) {
+  if (qid === 'stop') { meta.blocked = meta.interrupted = null; return writeMeta(id, meta); }
+  if (meta.asked.find(q => q.id === qid)?.by === 'harness') session.respond(qid, null);
+  if (meta.asked.some(q => q.id === qid)) emit({ type: 'answered', id: qid, answer: null, cancelled: true });
+}
+
+function handle(socket, msg) {
+  lastActive = Date.now();
+  const reply = obj => socket.write(JSON.stringify(obj) + '\n');
+  switch (msg?.op) {
+    case 'sub': {
+      const after = Math.max(0, Number(msg.after) || 0);
+      // Read and joined in one synchronous step: no event can fall between.
+      for (const line of readLines().lines.slice(after)) socket.write(line + '\n');
+      subs.add(socket);
+      return;
+    }
+    case 'prompt': {
+      const blocks = Array.isArray(msg.blocks) ? msg.blocks : [{ type: 'text', text: String(msg.text ?? '') }];
+      const files = Array.isArray(msg.files) ? msg.files.map(String) : [];
+      return say(withFiles(blocks, files), msg.from, files, msg);
+    }
+    case 'read': {
+      // Log lines from..to in one answer, for scrolling back; with no from, the last 200 up to to.
+      const all = readLines().lines, to = Math.min(all.length, Number(msg.to) || all.length);
+      const from = Math.max(1, Number(msg.from) || to - 199);
+      return reply({ op: 'read', from, to, last: all.length, events: all.slice(from - 1, to).map(l => JSON.parse(l)) });
+    }
+    case 'interrupt': return session.interrupt();
+    case 'respond': return respond(msg.id, msg.answer);
+    case 'dismiss': return dismiss(String(msg.id));
+    case 'set': {
+      const change = {};
+      for (const key of ['model', 'effort', 'fast', 'mode', 'title', 'archived']) if (msg[key] != null) change[key] = meta[key] = msg[key];
+      writeMeta(id, meta);
+      session.set(change);
+      return emit({ type: 'notice', level: 'info', text: `set ${JSON.stringify(change)}` });
+    }
+    case 'tool': {
+      try { return reply({ op: 'tool', call: msg.call, result: { text: tool(msg.name, msg.args) } }); }
+      catch (e) { return reply({ op: 'tool', call: msg.call, result: { text: e.message, error: true } }); }
+    }
+    case 'status': return reply({ op: 'status', busy: session.busy(), subscribers: subs.size, pid: process.pid });
+    default: return reply({ op: 'error', message: `unknown op ${msg?.op}` });
+  }
+}
+ready();
+if (cut) { emit({ type: 'turn.ended', reason: 'interrupted', error: 'The thread stopped mid-turn (the computer restarted or the process ended).' }); meta.interrupted = true; writeMeta(id, meta); }
+
+// Says plainly when the harness and what drives it are not the pair it was made for.
+adapter.detect?.().then(d => { if (d?.notice) emit({ type: 'notice', level: 'warn', text: d.notice }); }).catch(() => {});
+
+let stopping = false;
+async function stop(code = 0) {
+  if (stopping) return;
+  stopping = true;
+  server.close();
+  try { unlinkSync(sockPath(id)); } catch {}
+  await Promise.race([session.close(), new Promise(r => setTimeout(r, 3000))]);
+  meta.busy = false;
+  writeMeta(id, meta);
+  closeSync(fd);
+  process.exit(code);
+}
+// Exits only when nothing is running, nobody is watching and no limit is being waited out.
+setInterval(() => {
+  if (!subs.size && !session.busy() && !limit.timer && Date.now() - lastActive > IDLE_MS) stop();
+}, Math.min(15_000, IDLE_MS / 2)).unref();
+process.on('SIGTERM', () => stop());
+process.on('SIGINT', () => stop());
+process.on('unhandledRejection', e => emit({ type: 'notice', level: 'error', text: String(e?.stack ?? e) }));

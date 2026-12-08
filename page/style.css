@@ -1,0 +1,361 @@
+/* imperfect's one look (his word, 4 Dec: "the background is this, and the colour of the scheme is the pink"): the
+   flat neutral grey of his final logo's ground, its hot pink for what he presses, its black for words. One frost for
+   everything that floats; Inter for words, Inter Tight for titles. One radius scale, one spacing scale (4 8 12 16 24),
+   one icon stroke (1.5). No scrollbar is ever drawn, and nothing moves but what shows state. */
+@font-face { font-family: 'Inter'; src: url('/fonts/inter-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('/fonts/inter-500.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Inter Tight'; src: url('/fonts/inter-tight-variable.woff2') format('woff2'); font-weight: 300 600; font-display: swap; }
+
+/* Contrast on the ground: ink 10.0:1, muted 5.9:1, the deep pink (text and thin marks) 5.2:1, the red 4.9:1;
+   black on the pink 5.2:1. */
+:root {
+  --ground: #BFBDBD; --ink: #121212; --muted: #3D3B3B;
+  --accent: #FB0248; --accent-ink: #000000; --accent-deep: #D4003C; --accent-mark: #8C0027;
+  --frost: var(--frost-fill); --frost-filter: blur(11px);
+  --frost-depth: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px rgb(0 0 0 / 0.1);
+  --frost-edge: rgb(0 0 0 / 0.12);
+  --scrim: rgb(0 0 0 / 0.25);
+  --ui: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --title: 'Inter Tight', 'Inter', system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
+  --record: #8E1A16;
+  --frost-shadow: 0 0 0 1px var(--frost-edge), var(--frost-depth);
+  --sep: color-mix(in srgb, var(--ink) 11%, transparent);
+  --sep-strong: color-mix(in srgb, var(--ink) 17%, transparent);
+  --fill: color-mix(in srgb, var(--ink) 6%, transparent);
+  --fill-2: color-mix(in srgb, var(--ink) 10%, transparent);
+  --gap: 10px; --dock-w: 48px; --col: 760px;
+  /* Shapes the way Apple's HIG gives them (Accessibility, Buttons; WWDC25 "Get to know the new design system"): a
+     control and its touch target are 44 high; a lone control is a capsule (radius half its height); a shape that holds
+     another is concentric, its radius the inner one's plus the gap between them. So: a bar or surface keeps its end
+     controls 6 from its edge, and its radius is 22 + 6 = 28; a card's words sit 16 in. */
+  --hit: 44px; --control: 44px; --control-s: 32px; --inset: 6px; --pad: 16px;
+  --bar: calc(var(--control) + 2 * var(--inset));
+  --r-xs: 6px; --r-s: 12px; --r: 20px; --r-surface: calc(var(--control) / 2 + var(--inset)); --r-pill: 999px; --r-round: 50%;
+  /* Apple's continuous corner: drawn as a superellipse where the browser can (Chromium 139 on), its radius grown so
+     the curve starts where Apple's does (about 1.53 times the plain radius); elsewhere the plain arc. Capsules and
+     circles stay plain. */
+  --k: 1; --corner: round;
+  --c-xs: calc(var(--r-xs) * var(--k)); --c-s: calc(var(--r-s) * var(--k)); --c: calc(var(--r) * var(--k)); --c-surface: calc(var(--r-surface) * var(--k));
+  /* Light from above: the pink falls from a touch lighter to a touch deeper; what floats is a little brighter at its top. */
+  --accent-fill: linear-gradient(180deg, color-mix(in oklab, var(--accent), white 12%), color-mix(in oklab, var(--accent), var(--accent-mark) 16%));
+  --accent-press: linear-gradient(180deg, var(--accent-deep), color-mix(in oklab, var(--accent-deep), var(--accent-mark) 40%));
+  --accent-edge: inset 0 1px 0 rgb(255 255 255 / 0.28), inset 0 -1px 0 rgb(0 0 0 / 0.08);
+  --frost-fill: linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.32));
+}
+@supports (corner-shape: superellipse(1.7)) { :root { --k: 1.53; --corner: superellipse(1.7); } }
+/* Square (Settings, Corners; his word, 4 Dec): every corner, the circles and capsules too, squared at the tokens. The
+   usage ring and the harnesses' marks are drawings and keep their curves; the status dots square into pixels. */
+:root[data-corners="square"] { --r-xs: 0px; --r-s: 0px; --r: 0px; --r-surface: 0px; --r-pill: 0px; --r-round: 0; --corner: round; }
+[data-corners="square"] audio::-webkit-media-controls-enclosure { border-radius: 0; }
+/* Fixed-radius shapes, continuous where the browser draws it. */
+.ask, #panel, #sheet, #menu, .shown:has(> :is(img, video, audio)), .row, .mine, .thumb, .chip, .out, .md pre, .tray-item img, .pair code, #offline { corner-shape: var(--corner); }
+
+/* Icons are line masks in the ink. */
+.icon { --i: none; }
+.cog { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'><path d='M4 7h9M17 7h3M4 17h3M11 17h9'/><circle cx='15' cy='7' r='2'/><circle cx='9' cy='17' r='2'/></svg>"); }
+.back { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M14.5 5.5 8 12l6.5 6.5'/></svg>"); }
+.apps { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5'><rect x='4' y='4' width='6.5' height='6.5' rx='2'/><rect x='13.5' y='4' width='6.5' height='6.5' rx='2'/><rect x='4' y='13.5' width='6.5' height='6.5' rx='2'/><rect x='13.5' y='13.5' width='6.5' height='6.5' rx='2'/></svg>"); }
+.sites { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'><circle cx='12' cy='12' r='9'/><circle cx='12' cy='12' r='3.6'/><path d='M12 8.4h8.25'/><path d='M12 8.4h8.25' transform='rotate(120 12 12)'/><path d='M12 8.4h8.25' transform='rotate(240 12 12)'/></svg>"); }
+.forward { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M9.5 5.5 16 12l-6.5 6.5'/></svg>"); }
+@keyframes turn { to { transform: rotate(360deg); } }
+#web-reload:is(.loading, .turning)::before { animation: turn 0.6s linear infinite; }
+.reload { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M19 12a7 7 0 1 1-2.05-4.95M19 4.5v3.5h-3.5'/></svg>"); }
+.more { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='5' cy='12' r='1.6'/><circle cx='12' cy='12' r='1.6'/><circle cx='19' cy='12' r='1.6'/></svg>"); }
+.plus, .mic.plus { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'><path d='M12 5v14M5 12h14'/></svg>"); }
+.send { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M12 19V5m-6 6 6-6 6 6'/></svg>"); }
+.mic, .mic-icon { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'><path d='M3 8.5v3M6.5 6v8M10 3v14M13.5 6v8M17 8.5v3'/></svg>"); }
+.expand { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6'/></svg>"); }
+#app.app-full .expand { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M19 10h-5V5M5 14h5v5M14 10l6-6M10 14l-6 6'/></svg>"); }
+.close { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'><path d='M6 6l12 12M18 6 6 18'/></svg>"); }
+.download { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M12 4v11m-5-5 5 5 5-5M5 20h14'/></svg>"); }
+.icon, .mic { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--control); height: var(--control); border-radius: var(--r-round); }
+.icon::before, .mic::before { content: ''; width: 22px; height: 22px; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+.icon:hover { background: var(--fill); }
+.usage::before { display: none; }
+/* The stop's square is drawn, not masked, so its small corner follows the corners. */
+.icon.stop::before { width: calc(22px * 10 / 24); height: calc(22px * 10 / 24); -webkit-mask: none; mask: none; border-radius: min(1.5px, var(--r-xs)); }
+#app .usage.high, .window.high { color: var(--accent-mark); }
+
+/* No scrollbar anywhere; scrolling still works by wheel, touch and keys. */
+* { box-sizing: border-box; scrollbar-width: none; }
+::-webkit-scrollbar { display: none; width: 0; height: 0; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+/* One flat ground (his word): no light diffused over it, so a phone's bars can match it exactly. */
+body { background: var(--ground); color: var(--ink); color-scheme: light; font: 400 16px/1.5 var(--ui); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+button:disabled { cursor: default; opacity: 0.55; }
+a { color: var(--accent-mark); }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
+
+/* One material for everything that floats or holds: v1's frost, its one edge, its soft shadow. */
+.ask, .shown, #composer, #recorder, #flash, #panel, #sheet, #menu { background: var(--frost); -webkit-backdrop-filter: var(--frost-filter); backdrop-filter: var(--frost-filter); box-shadow: var(--frost-shadow); }
+
+/* The window: the dock, the main panel, the floating panel when something fills it. */
+/* In the phone app the page runs under the system bars, so they show its own grey; --shell-* are the bars' sizes.
+   The window stands between them and nothing of it but the ground reaches them: a shadow or a word under the input
+   bar is cut at their edge (by overflow, not a clip-path, which would stop the frost from blurring what is under it). */
+#app { position: fixed; left: var(--shell-left, 0px); right: var(--shell-right, 0px); top: calc(var(--app-top, 0px) + var(--shell-top, 0px));
+  height: calc(var(--app-h, 100dvh) - var(--shell-top, 0px) - var(--shell-bottom, 0px)); overflow: clip; display: grid; grid-template-columns: var(--dock-w) minmax(0, 1fr); }
+#app.with-panel { grid-template-columns: var(--dock-w) clamp(420px, calc((100% - var(--dock-w)) * 0.42), 640px) minmax(0, 1fr); }
+#dock { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding-left: 4px; }
+/* On the dashboard the dock lies centred along the top of the dashboard; in a thread it stands down the left edge (his word, 4 Dec). */
+@media (min-width: 760px) {
+  #app.home { --dock-w: 0px; }
+  #main, #panel { grid-row: 1; }
+  #app.home #dock { grid-column: 2; grid-row: 1; align-self: start; justify-self: center; z-index: 5; flex-direction: row; height: var(--bar); padding: 0; }
+}
+#dock .icon { width: 40px; height: 40px; color: var(--muted); }
+#dock .icon:hover { background: none; color: var(--ink); }
+#settings.on { color: var(--accent-mark); }
+#browser.in::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 16px; height: 1.5px; margin-left: -8px; border-radius: 1px; background: var(--ink); } /* an underline: the browser is open (his word, 4 Dec) */
+.badge { position: absolute; top: 2px; right: 0; display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent-fill); color: var(--accent-ink); font: 500 11px var(--ui); }
+
+#main { grid-column: 2; position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#main > * { flex: none; }
+#main > :is(#dash, #log) { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0 16px 12px; }
+/* The thread runs on under the input bar (an island, below); its end can still be scrolled clear of it. */
+#main > #log { padding-bottom: calc(var(--foot-h, 0px) + 12px); }
+.home :is(#bar, #log, #working, #tray, #composer), #app:not(.home) :is(#dash-bar, #dash), #recorder:not([hidden]) ~ #composer { display: none !important; }
+.home #dash, #app:not(.home) #log { animation: enter 0.14s ease-out; }
+@keyframes enter { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+
+/* A head: the dashboard's word, or a thread's back, title and ⋯; aligned with the column. */
+/* Its end icons stand over the composer's plus and mic; the dashboard's over the rows' last column. */
+.bar { display: flex; align-items: center; gap: 8px; height: var(--bar); padding: 0 max(18px, calc((100% - var(--col)) / 2 - 6px)); }
+/* Its line runs from the window's edge (across the dock's strip) to 12px short of the panel or edge, the same gap
+   either side (his word, 4 Dec). */
+#bar { position: relative; }
+#bar::after { content: ''; position: absolute; left: calc(12px - var(--dock-w)); right: 12px; bottom: 0; height: 1px; background: var(--sep); }
+/* No logo anywhere: on the phone the head is just its icons, centred. */
+#dash-bar { justify-content: center; }
+.titles { flex: 1; min-width: 0; }
+#title { margin: 0; font: 500 16px/1.25 var(--title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#model { margin: 0; font-size: 12px; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#offline { width: calc(100% - 24px); max-width: var(--col); margin: 8px auto 0; padding: 12px 16px; border-radius: var(--c); font-size: 14px; background: color-mix(in srgb, var(--record) 22%, transparent); }
+
+/* The dashboard: Waiting on you, Working, Threads; a section with nothing is not drawn. */
+#dash > * { max-width: var(--col); margin-left: auto; margin-right: auto; }
+#dash > section { margin-bottom: 16px; }
+.label, #sheet h3, .settings h3 { display: flex; align-items: center; gap: 8px; margin: 8px 12px; font: 500 13px var(--ui); color: var(--muted); }
+.count, .asked { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-pill); background: var(--accent-fill); color: var(--accent-ink); font: 500 12px var(--ui); }
+:is(#waiting, #offered) .ask { margin: 0 0 8px; }
+#invite { margin: 4px 12px 12px; color: var(--muted); }
+.row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; justify-items: center; align-items: center; gap: 12px; min-height: 60px; padding: 8px 12px; border-radius: var(--c); cursor: pointer; }
+.row:hover { background: var(--fill); }
+.row-main { display: grid; min-width: 0; justify-self: stretch; }
+.row-top { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.row-title { flex: 1; min-width: 0; font-weight: 500; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-time { flex: none; font-size: 12px; color: var(--muted); }
+.row-line { display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .stop { margin: -6px; }
+.row-line .tally { display: none; }
+.needs { color: var(--accent-mark); font-weight: 500; }
+.dot { width: 8px; height: 8px; margin: 0 4px; border-radius: var(--r-round); background: var(--accent-mark); }
+.link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--accent-mark); font-size: 14px; text-decoration: none; }
+#show-away { margin-left: 4px; color: var(--muted); }
+.mark { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; }
+.mark svg { width: 18px; height: 18px; display: block; }
+
+/* The conversation: one readable column. */
+#turns, #cut, #pending, #older, #working { max-width: var(--col); margin: 0 auto; }
+#older { text-align: center; font-size: 13px; color: var(--muted); padding: 12px 0; }
+.turn { padding: 4px 0; }
+.mine { margin: 16px 0 12px auto; width: fit-content; max-width: min(82%, 600px); padding: 10px 16px; border-radius: var(--c) var(--c) var(--c-xs) var(--c); background: var(--accent-fill); color: var(--accent-ink); box-shadow: var(--accent-edge), 0 6px 18px rgb(0 0 0 / 0.12); overflow-wrap: anywhere; }
+.mine .words { white-space: pre-wrap; }
+.mine .words.clamp { max-height: 12em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.more-words, .mine .act { min-height: 36px; font-size: 13.5px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.mine .thumb { display: block; max-width: 180px; max-height: 180px; margin: 4px 0 8px; border-radius: var(--c-s); cursor: zoom-in; }
+.chip { display: inline-block; margin: 0 8px 8px 0; padding: 4px 12px; border-radius: var(--c-s); background: var(--fill-2); font-size: 13px; }
+.mine .chip { margin-top: 4px; background: rgb(0 0 0 / 0.1); }
+.mine .note { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 4px; font-size: 13px; opacity: 0.85; }
+.mine.pending { opacity: 0.8; }
+.reply { margin: 12px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md table, .md blockquote { margin: 0.6em 0; }
+.md h1, .md h2, .md h3, .md h4 { font-family: var(--title); font-weight: 500; line-height: 1.3; margin: 1em 0 0.4em; }
+.md h1 { font-size: 1.35em; } .md h2 { font-size: 1.2em; } .md h3, .md h4 { font-size: 1.05em; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md code { font: 0.88em var(--mono); background: var(--fill-2); padding: 1px 4px; border-radius: var(--r-xs); }
+.md pre { background: var(--fill); padding: 8px 12px; border-radius: var(--c-s); overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md table { border-collapse: collapse; display: block; overflow-x: auto; }
+.md th, .md td { border: 1px solid var(--sep-strong); padding: 4px 8px; }
+.md blockquote { border-left: 3px solid var(--sep-strong); padding-left: 12px; color: var(--muted); }
+.md img { max-width: 100%; }
+.md hr { border: 0; border-top: 1px solid var(--sep-strong); }
+.sys { margin: 8px 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.sys.warn { color: var(--accent-mark); }
+.sys.error { color: var(--record); }
+
+
+/* What was shown, in place, with its download. */
+.shown { margin: 12px 0; max-width: 560px; border-radius: var(--c-surface); overflow: hidden; }
+.shown > img, .shown > video { display: block; width: 100%; max-height: 70vh; object-fit: contain; background: #111; }
+.shown > img { cursor: zoom-in; min-height: 60px; }
+.shown > audio { display: block; width: calc(100% - 2 * var(--pad)); margin: 12px var(--pad) 0; }
+.shown figcaption { display: flex; align-items: center; gap: 4px; min-height: var(--bar); padding: var(--inset) var(--inset) var(--inset) var(--pad); font-size: 14px; }
+.shown .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What he presses: the pink, lit from above; a lone button is a capsule. */
+.shown .open, .fill, .pair button:not(.link), .ghost, .wide { min-height: var(--control); padding: 0 20px; border-radius: var(--r-pill); font-weight: 500; }
+:is(.shown .open, .fill, .pair button:not(.link), .option.chosen, .blocker .option, .mic, .answer-line .go) { background: var(--accent-fill); color: var(--accent-ink); box-shadow: var(--accent-edge); opacity: 1; }
+:is(.shown .open, .go, .fill, .option, .mic, .pair button:not(.link)):active { background: var(--accent-press); color: var(--accent-ink); }
+
+/* A question, answerable in place; a blocker, with Carry on. Its answer line sits the bar's inset from the card's
+   edge, so its capsules run parallel to the card's corners. */
+.ask { margin: 12px 0; padding: var(--pad); border-radius: var(--c-surface); }
+.ask .q { margin: 0 0 12px; font-weight: 500; }
+.options { display: flex; flex-wrap: wrap; gap: 8px; }
+.option { min-height: var(--control); padding: 8px 18px; border-radius: var(--r-pill); background: var(--fill-2); text-align: left; display: flex; flex-direction: column; justify-content: center; }
+.option small { font-size: 12px; color: var(--muted); }
+.option.chosen small { color: inherit; }
+.answer-line { display: flex; gap: var(--inset); margin: 12px calc(var(--inset) - var(--pad)) calc(var(--inset) - var(--pad)); }
+.answer-line input, .field input, .field select { flex: 1; min-width: 0; min-height: var(--control); padding: 0 16px; border-radius: var(--r-pill); border: 1px solid var(--sep-strong); background: var(--fill); font-size: 16px; }
+.answer-line input { padding-left: calc(var(--pad) - var(--inset)); }
+.ask .state { margin: 12px 0 0; font-size: 13.5px; color: var(--muted); }
+.ask .from { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: -4px 0 8px; font-size: 13px; color: var(--muted); max-width: 100%; }
+.ask .discard { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; color: var(--muted); }
+.ask .discard::before { width: 16px; height: 16px; }
+:is(#waiting, #offered) .ask { position: relative; }
+:is(#waiting, #offered) .ask .from { max-width: calc(100% - 32px); }
+.ask .from span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The foot: the working line above the composer, an island floating over the thread with no strip of its own (his
+   word, 4 Dec): the words scroll on under it and show around and below it; only its parts take a touch. Both are
+   capsules; the working line's dot and its stop sit the same distance from either end. */
+#foot { position: absolute; z-index: 20; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 4px 12px max(12px, env(safe-area-inset-bottom)); pointer-events: none; }
+/* Beside the floating panel the bar reaches into the dock's strip, as far from the window's edge as from the panel (his word, 4 Dec). */
+@media (min-width: 900px) { #app.with-panel #foot { left: calc(-1 * var(--dock-w)); } }
+#foot > * { width: 100%; max-width: calc(var(--col) + 24px); margin: 0 auto; pointer-events: auto; }
+/* Over words the frost blurs more, and the island casts a little more shadow, so it reads as its own surface. */
+/* Its shadow falls upward, over the words it floats above: one cast downward greyed the strip under it down to the
+   screen's foot, a shade off the ground behind Android's buttons (his Pixel, 4 Dec). */
+#foot > :is(#composer, #recorder) { --frost-filter: blur(20px) saturate(1.1); box-shadow: 0 0 0 1px var(--frost-edge), inset 0 1px 0 rgb(255 255 255 / 0.45), 0 -10px 28px -8px rgb(0 0 0 / 0.14); }
+#working { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+#working-what { min-width: 0; color: var(--muted); }
+#working #stop { min-height: 28px; padding: 0 10px; font-size: 13px; color: var(--muted); }
+.line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
+.what { flex: 1 1 auto; min-width: 3em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.line, .row-line) :is(.since, .tally, .quiet) { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+:is(.line, .row-line) .quiet { color: var(--accent-mark); }
+.quiet:empty { display: none; }
+.pulse { flex: none; width: 8px; height: 8px; border-radius: var(--r-round); background: var(--accent-mark); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+/* The plus sits in the Threads heading (his word), at its right end, over the rows' stop column: the mic's fill, small. */
+/* The plus sits at the dashboard's top right (his word, 4 Dec; first the left), over the rows' first column (his word, 4 Dec); the head's icons stay centred. */
+#dash-bar { position: relative; }
+#dash-bar #new { position: absolute; right: max(18px, calc((100% - var(--col)) / 2 + 6px)); width: var(--control-s); height: var(--control-s); }
+#dash-bar #new::before { width: 18px; height: 18px; }
+#dash-bar #new::after { content: ''; position: absolute; inset: calc((var(--control-s) - var(--hit)) / 2); }
+#menu { position: absolute; z-index: 45; right: max(16px, calc((100% - var(--col)) / 2 + 16px)); min-width: 200px; padding: var(--inset); border-radius: var(--c-surface); }
+#menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--control); padding: 0 16px; border-radius: var(--r-pill); font-weight: 500; }
+#menu button:hover { background: var(--fill); }
+#menu.pop { left: 4px; right: auto; bottom: auto; width: 300px; padding: var(--inset) var(--pad) var(--pad); }
+.harness .from { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; color: var(--ink); font-weight: 500; }
+.harness .hint, .harness .needs { margin: 4px 0; font-size: 13px; }
+.window .line { min-height: 28px; font-size: 13.5px; }
+.meter { display: block; height: 3px; margin-bottom: 8px; border-radius: var(--r-pill); background: var(--fill-2); overflow: hidden; }
+.meter > span { display: block; height: 100%; background: currentColor; }
+#tray { display: flex; gap: 12px; overflow-x: auto; padding-top: 12px; }
+.tray-item { position: relative; flex: none; }
+.tray-item img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: var(--c-s); }
+.tray-item .chip { background: var(--frost); -webkit-backdrop-filter: var(--frost-filter); backdrop-filter: var(--frost-filter); box-shadow: var(--frost-shadow); }
+.tray-item img { box-shadow: var(--frost-shadow); }
+.tray-item .chip { display: block; margin: 0; max-width: 180px; height: 64px; line-height: 56px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tray-item .close { position: absolute; top: -12px; right: -12px; width: 32px; height: 32px; background: var(--ground); box-shadow: var(--frost-shadow); }
+.tray-item .close::before { width: 16px; height: 16px; }
+/* The input bar: plus, words and mic on one centre line; the mic and plus sit the bar's inset from its ends, top and
+   bottom, and their circles run parallel to its ends. Both marks draw 14 px of ink. */
+#composer, #recorder { display: flex; align-items: center; gap: 4px; padding: var(--inset); border-radius: var(--r-surface); }
+#text { flex: 1; min-width: 0; min-height: var(--control); max-height: 40vh; padding: 11px 4px; border: 0; background: transparent; resize: none; outline: none; font-size: 16px; line-height: 22px; }
+#text::placeholder { color: var(--muted); }
+#attach::before { width: 24px; height: 24px; }
+.send { background: var(--fill-2); }
+.mic::before { width: 20px; height: 20px; }
+.answer-line .mic-icon { background: var(--fill-2); }
+/* A short word that something failed: floats above the island, so the bar keeps its height. */
+#foot > #flash { position: absolute; bottom: 100%; left: 50%; width: max-content; max-width: min(calc(100% - 24px), var(--col)); margin: 0; padding: 8px 16px; transform: translateX(-50%); border-radius: var(--r-pill); font-size: 13.5px; color: var(--record); text-align: center; pointer-events: none; }
+/* The mic while the microphone is readied: its mark turns into a small ring that turns, in the button; nothing else moves. */
+:is(.mic, .mic-icon).opening::before { width: 16px; height: 16px; background: none; -webkit-mask: none; mask: none; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: var(--r-round); animation: turn 0.9s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+/* Recording, in the composer's place: the time and a level that moves. */
+#recorder { flex-wrap: wrap; align-items: center; gap: 12px; }
+.rec-dot { width: 10px; height: 10px; border-radius: var(--r-round); background: var(--record); animation: pulse 1.2s ease-in-out infinite; }
+#rec-time { font: 500 15px var(--ui); font-variant-numeric: tabular-nums; min-width: 3.2em; }
+#rec-level { flex: 1; min-width: 60px; height: 40px; color: var(--ink); }
+.ghost, .wide { border: 1px solid var(--sep-strong); }
+
+/* The floating panel: v1's, a gap from the window's top, right and bottom; over the main panel when narrow. */
+#panel { grid-column: 3; display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: var(--gap) var(--gap) var(--gap) 0; border-radius: var(--c-surface); overflow: hidden; animation: enter 0.14s ease-out; }
+#panel > header { display: flex; align-items: center; gap: 4px; height: var(--bar); flex: none; padding: 0 var(--inset) 0 var(--pad); box-shadow: inset 0 -1px var(--sep); }
+#panel-nav { display: flex; margin-left: calc(var(--inset) - var(--pad)); }
+#panel-nav .icon { color: var(--muted); }
+#web-go { flex: 1; min-width: 0; }
+#panel-agent { flex: none; padding: 0 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+#web-url { width: 100%; min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--fill); outline: none; font-size: 14px; }
+#panel-name { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#panel a.icon { color: inherit; }
+#panel-body { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; }
+#panel-body > :is(iframe, webview, .native) { width: 100%; height: 100%; border: 0; }
+#panel-body > iframe { background: #fff; }
+#panel-body > :is(img, video) { max-width: 100%; max-height: 100%; object-fit: contain; }
+#panel-body > :is(audio, .shown) { width: calc(100% - 32px); margin: 16px; }
+#app:not(.with-panel):not(.mini) #panel { display: none; }
+@media (max-width: 899px) {
+  #app.with-panel { grid-template-columns: var(--dock-w) minmax(0, 1fr); }
+  #panel { grid-column: 1 / -1; position: absolute; z-index: 30; inset: max(var(--gap), env(safe-area-inset-top)) var(--gap) max(var(--gap), env(safe-area-inset-bottom)) calc(var(--dock-w) + var(--gap)); margin: 0; }
+}
+
+/* The phone: no dock; Settings sits in the dashboard's head. */
+@media (max-width: 759px) {
+  :root { --dock-w: 0px; }
+  #dock { display: none; }
+}
+@media (min-width: 760px) { #dash-bar .icon { display: none; } }
+
+/* Sheets: from the foot on the phone, in the middle at the desk. */
+/* The dimming and the sheet run under the phone's bars too, so nothing there stays a lighter shade (his Pixel, 4 Dec). */
+#scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); }
+:root:has(#menu.pop:not([hidden])) #scrim { background: none; } /* usage grows from the dock, undimmed */
+#sheet { position: fixed; z-index: 50; left: var(--shell-left, 0px); right: var(--shell-right, 0px); bottom: 0; padding-bottom: var(--shell-bottom, 0px); display: flex; flex-direction: column; max-height: 88%; border-radius: var(--c-surface) var(--c-surface) 0 0; animation: rise 0.16s ease-out; }
+@media (max-width: 759px) { #sheet { clip-path: inset(-48px -48px 0 -48px); } } /* its shadow stays off the navigation bar */
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+@media (min-width: 760px) { #sheet { left: 50%; right: auto; bottom: auto; top: 50%; width: 460px; max-height: 84%; border-radius: var(--c-surface); transform: translate(-50%, -50%); animation: none; } }
+#sheet > header { display: flex; align-items: center; justify-content: space-between; flex: none; height: var(--bar); padding: 0 var(--inset) 0 var(--pad); }
+#sheet h2 { margin: 0; font: 500 18px var(--title); }
+#sheet h3, .settings h3 { margin: 16px 0 8px; }
+#panel-body > .settings { place-self: stretch; padding-top: 4px; }
+.sheet-body { overflow-y: auto; padding: 0 var(--pad) max(var(--pad), env(safe-area-inset-bottom)); }
+.field { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 52px; }
+.field > span { font-size: 14px; color: var(--muted); }
+.value { font-size: 15px; }
+.wide { width: 100%; margin-top: 12px; }
+.hint { margin: 0 0 8px; font-size: 13.5px; color: var(--muted); }
+.pair { display: flex; gap: 8px; align-items: center; }
+.pair .link { flex: 1; justify-content: flex-start; padding: 0; }
+.seg { display: flex; flex-wrap: wrap; gap: 8px; }
+.pair code { flex: 1; min-width: 0; padding: 8px 12px; border-radius: var(--c-s); background: var(--fill); font: 12px var(--mono); overflow-wrap: anywhere; }
+.running { display: flex; justify-content: space-between; gap: 12px; margin: 0; padding: 12px 0; box-shadow: inset 0 -1px var(--sep); font-size: 14.5px; }
+.sheet-body > p.line { padding: 8px 0; }
+.harness .link { padding: 0; }
+
+/* Apps: web apps that open in the panel, as tiles; from the dock on the desk, from the head on the phone. */
+.app-grid { display: grid; grid-template-columns: repeat(3, 76px); gap: 8px; justify-content: center; }
+#menu .app-grid button, .app-grid button { display: flex; flex-direction: column; align-items: center; gap: 6px; width: auto; min-height: 0; padding: 10px 4px 8px; border-radius: var(--c); font-weight: 400; font-size: 12.5px; }
+.app-grid button:hover { background: var(--fill); }
+.app-grid img { width: 44px; height: 44px; border-radius: 22%; corner-shape: var(--corner); }
+#menu.pop.apps-pop { width: auto; padding: var(--inset); }
+
+/* An app opened from Apps fills the whole window, over the dock and the dashboard, square to its edges. */
+#app.app-full #panel { grid-column: 1 / -1; position: absolute; z-index: 40; inset: 0; margin: 0; border-radius: 0; box-shadow: none; background: var(--ground); -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* The panel minimized: a small window over the screen that keeps its page running (a film plays on). It is dragged
+   anywhere; a tap brings it back. On the phone the shell's own view does the dragging; on the desk, the grip. */
+.minimize { --i: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='5' width='16' height='14' rx='2'/><rect x='12' y='12' width='6' height='5' rx='1'/></svg>"); }
+#app.mini #panel { position: fixed; z-index: 50; grid-column: auto; inset: auto; right: 12px; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 96px); width: min(42vw, 360px); aspect-ratio: 4 / 3; height: auto; margin: 0; animation: none; }
+#app.mini #panel > header { display: none; }
+#app.mini #panel-grip { position: absolute; inset: 0; cursor: grab; touch-action: none; }

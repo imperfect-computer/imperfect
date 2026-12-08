@@ -1,0 +1,14 @@
+{
+  "name": "imperfect-desk",
+  "version": "2.0.0",
+  "description": "imperfect's desk app: one window around the page",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "44.5.1"
+  }
+}

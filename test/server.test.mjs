@@ -1,0 +1,285 @@
+// The server on a spare port with no harness and no voice model: the secret
+// only in a header or the hello, shown files with byte ranges, uploads, 501
+// for voice, and the summaries in its threads answer.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import WebSocket from 'ws';
+
+const home = mkdtempSync(join(tmpdir(), 'imperfect-server-'));
+const code = new URL('..', import.meta.url).pathname;
+let server, base, secret;
+const auth = { authorization: '' };
+
+before(async () => {
+  const id = 'shown1', dir = join(home, 'threads', id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'film.mp4'), Buffer.from('0123456789abcdef'));
+  writeFileSync(join(dir, 'Résumé "final".zip'), 'zip');
+  // A page an agent made, with its neighbours, and things it must not reach.
+  mkdirSync(join(dir, 'site', 'js'), { recursive: true });
+  writeFileSync(join(dir, 'site', 'index.html'), '<link rel="stylesheet" href="look.css"><script src="js/run.js"></script>');
+  writeFileSync(join(dir, 'site', 'look.css'), 'body { color: plum }');
+  writeFileSync(join(dir, 'site', 'js', 'run.js'), 'document.title = "ran"');
+  writeFileSync(join(dir, 'site', '.env'), 'TOKEN=no');
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify({ harness: 'claude', cwd: dir, created: 1, title: 'a film', asked: [{ id: 'q1', question: 'Which?', options: [], seq: 2, by: 'agent' }],
+    notified: { seq: 3, title: 'Done', body: 'The film is ready', t: 3 }, limits: { t: 3, windows: [{ name: 'Week', used: 0.4, resets: null }] }, later: 'a field not yet named' }));
+  writeFileSync(join(dir, 'log.jsonl'), [
+    { seq: 1, t: 1, type: 'prompt', blocks: [{ type: 'text', text: 'show me' }] },
+    { seq: 2, t: 2, type: 'shown', path: join(dir, 'film.mp4'), kind: 'video' },
+    { seq: 3, t: 3, type: 'shown', path: join(dir, 'site', 'index.html'), kind: 'page' },
+    { seq: 4, t: 4, type: 'shown', path: join(dir, 'Résumé "final".zip'), kind: 'file' },
+    { seq: 5, t: 5, type: 'turn.ended', reason: 'done' },
+  ].map(e => JSON.stringify(e)).join('\n') + '\n');
+  // A thread whose summary says busy, with no process: interrupted.
+  mkdirSync(join(home, 'threads', 'gone1'), { recursive: true });
+  writeFileSync(join(home, 'threads', 'gone1', 'meta.json'), JSON.stringify({ harness: 'codex', cwd: dir, created: 0, busy: true, doing: { text: 'x' } }));
+  server = spawn(process.execPath, [join(code, 'server.mjs')], { env: { ...process.env, HOME: home, IMPERFECT_HOME: home, IMPERFECT_V2_PORT: '0', IMPERFECT_MODELS: join(home, 'no-models'),
+    IMPERFECT_ADAPTER: join(code, 'tools/fake-claude.mjs'), IMPERFECT_LAUNCHER: '', IMPERFECT_IDLE_MS: '1000', IMPERFECT_BROWSE_MS: '1500' } });
+  const line = await new Promise(resolve => server.stdout.once('data', d => resolve(String(d))));
+  base = /http:\/\/(127\.0\.0\.1:\d+)/.exec(line)[1];
+  assert.match(line, /voice off/);
+  secret = readFileSync(join(home, 'secret'), 'utf8').trim();
+  auth.authorization = `Bearer ${secret}`;
+});
+after(() => server?.kill());
+
+test('HTTP without the secret in a header is refused', async () => {
+  assert.equal((await fetch(`http://${base}/file?thread=shown1&seq=2`)).status, 401);
+  assert.equal((await fetch(`http://${base}/file?thread=shown1&seq=2&secret=${secret}`)).status, 401);
+  assert.equal((await fetch(`http://${base}/file?thread=shown1&seq=2`, { headers: { authorization: 'Bearer wrong' } })).status, 401);
+  assert.equal((await fetch(`http://${base}/`)).status, 200);
+  assert.match(await fetch(`http://${base}/index.html`).then(r => r.headers.get("content-type")), /html/);
+  assert.notEqual((await fetch(`http://${base}/../server.mjs`)).status, 200);
+});
+
+test('a shown page and its neighbours, under the key only the secret makes; nothing above or hidden', async () => {
+  const key = createHmac('sha256', secret).update('shown1/3').digest('hex').slice(0, 32);
+  const at = path => fetch(`http://${base}/shown/shown1/3.${key}/${path}`);
+  const page = await at('index.html');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /^sandbox allow-scripts/);
+  assert.match(await page.text(), /^<style>\*\{scrollbar-width:none\}.*<\/style><link/); // no scrollbar in a shown page
+  assert.equal(await at('look.css').then(r => r.text()), 'body { color: plum }');
+  assert.equal(await at('js/run.js').then(r => r.text()), 'document.title = "ran"');
+  for (const path of ['.env', '..%2Ffilm.mp4', '%2E%2E/film.mp4', 'nothing.css']) assert.notEqual((await at(path)).status, 200, path);
+  assert.equal((await fetch(`http://${base}/shown/shown1/3.${'0'.repeat(32)}/look.css`)).status, 404);
+  assert.equal((await fetch(`http://${base}/shown/shown1/2.${createHmac('sha256', secret).update('shown1/2').digest('hex').slice(0, 32)}/meta.json`)).status, 404);
+});
+
+test('HEAD names a shown file\'s size', async () => {
+  const r = await fetch(`http://${base}/file?thread=shown1&seq=2`, { method: 'HEAD', headers: auth });
+  assert.deepEqual([r.status, r.headers.get('content-length')], [200, '16']);
+});
+
+test('a shown file, whole and in a range; nothing that was not shown', async () => {
+  const whole = await fetch(`http://${base}/file?thread=shown1&seq=2`, { headers: auth });
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers.get('content-type'), 'video/mp4');
+  assert.equal(await whole.text(), '0123456789abcdef');
+  const part = await fetch(`http://${base}/file?thread=shown1&seq=2`, { headers: { ...auth, range: 'bytes=4-7' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 4-7/16');
+  assert.equal(await part.text(), '4567');
+  assert.equal((await fetch(`http://${base}/file?thread=shown1&seq=2`, { headers: { cookie: `imperfect=${secret}`, range: 'bytes=-3' } }).then(r => r.text())), 'def');
+  assert.equal((await fetch(`http://${base}/file?thread=shown1&seq=1`, { headers: auth })).status, 404);
+  assert.equal((await fetch(`http://${base}/file?thread=shown1&upload=../meta.json`, { headers: auth })).status, 404);
+});
+
+test('an upload lands in the thread\'s uploads and can be fetched back', async () => {
+  const r = await fetch(`http://${base}/upload?thread=shown1&name=${encodeURIComponent('../My notes.txt')}`, { method: 'PUT', body: 'hello', headers: auth });
+  const { path } = await r.json();
+  assert.match(path, new RegExp(`^${join(home, 'threads', 'shown1', 'uploads')}/[0-9a-f]{8}-My_notes\\.txt$`));
+  assert.equal(readFileSync(path, 'utf8'), 'hello');
+  const back = await fetch(`http://${base}/file?thread=shown1&upload=${path.split('/').pop()}`, { headers: auth });
+  assert.equal(await back.text(), 'hello');
+  assert.equal(back.headers.get('content-disposition'), `inline; filename="My_notes.txt"; filename*=UTF-8''My_notes.txt`); // its own name, not the stored one
+});
+
+test('a shown file is saved under its own name: inline when shown, safely encoded', async () => {
+  const film = await fetch(`http://${base}/file?thread=shown1&seq=2`, { method: 'HEAD', headers: auth });
+  assert.equal(film.headers.get('content-disposition'), `inline; filename="film.mp4"; filename*=UTF-8''film.mp4`);
+  const zip = await fetch(`http://${base}/file?thread=shown1&seq=4`, { headers: auth });
+  assert.equal(zip.headers.get('content-disposition'), `attachment; filename="R_sum_ _final_.zip"; filename*=UTF-8''R%C3%A9sum%C3%A9%20%22final%22.zip`);
+  assert.equal(await zip.text(), 'zip');
+});
+
+test('voice without its model answers 501', async () => {
+  assert.equal((await fetch(`http://${base}/transcribe`, { method: 'POST', body: 'x', headers: auth })).status, 501);
+});
+
+function window(first) {
+  const ws = new WebSocket(`ws://${base}/ws`);
+  const got = [];
+  ws.on('open', () => first && ws.send(JSON.stringify(first)));
+  ws.on('message', d => got.push(JSON.parse(d)));
+  return { ws, got, closed: new Promise(r => ws.on('close', code => r(code))) };
+}
+
+test('a window that does not say hello with the secret is closed', async () => {
+  assert.equal(await window({ op: 'threads' }).closed, 4001);
+  assert.equal(await window({ op: 'hello', secret: 'wrong' }).closed, 4001);
+});
+
+test('after hello, threads are the summaries with their open questions', async () => {
+  const w = window({ op: 'hello', secret });
+  await new Promise(r => w.ws.on('message', r));
+  w.ws.send(JSON.stringify({ op: 'threads' }));
+  for (let i = 0; i < 50 && !w.got.some(m => m.op === 'threads'); i++) await new Promise(r => setTimeout(r, 20));
+  const [t, gone] = w.got.find(m => m.op === 'threads').threads;
+  assert.deepEqual([gone.id, gone.busy, gone.interrupted, gone.doing], ['gone1', false, true, null]);
+  assert.match(w.got.find(m => m.op === 'hello').version, /^[0-9a-f]{7,}$|^\d/);
+  assert.deepEqual([t.id, t.title, t.asked[0].question, t.busy, t.doing, t.archived], ['shown1', 'a film', 'Which?', false, null, false]);
+  // What the phone announces and the usage ring reads, and any field still to come, pass through.
+  assert.deepEqual([t.notified, t.limits.windows[0].used, t.later], [{ seq: 3, title: 'Done', body: 'The film is ready', t: 3 }, 0.4, 'a field not yet named']);
+  assert.deepEqual([gone.notified, gone.limits], [null, null]);
+  // A summary that changes reaches every window by itself, every time (it is replaced, as the thread writes it).
+  for (const title of ['renamed', 'renamed again']) {
+    const seen = w.got.filter(m => m.op === 'threads').length, file = join(home, 'threads', 'shown1', 'meta.json');
+    writeFileSync(`${file}.tmp`, JSON.stringify({ harness: 'claude', cwd: home, created: 1, title, asked: [] }));
+    renameSync(`${file}.tmp`, file);
+    for (let i = 0; i < 100 && w.got.filter(m => m.op === 'threads').length === seen; i++) await new Promise(r => setTimeout(r, 20));
+    assert.equal(w.got.filter(m => m.op === 'threads').at(-1)?.threads.find(t => t.id === 'shown1').title, title);
+  }
+  // read goes through to the thread (started for it) and its answer comes back.
+  w.ws.send(JSON.stringify({ op: 'read', thread: 'shown1', from: 2 }));
+  for (let i = 0; i < 200 && !w.got.some(m => m.op === 'read'); i++) await new Promise(r => setTimeout(r, 20));
+  const read = w.got.find(m => m.op === 'read');
+  assert.deepEqual([read.thread, read.events.map(e => e.seq), read.last], ['shown1', [2, 3, 4, 5], 5]);
+  w.ws.close();
+});
+
+const browse = action => fetch(`http://${base}/browse`, { method: 'POST', headers: auth, body: JSON.stringify(action) }).then(async r => ({ status: r.status, ...await r.json() }));
+const shellWindow = async (shell, answer) => {
+  const ws = new WebSocket(`ws://${base}/ws`), got = [];
+  await new Promise(r => ws.on('open', r));
+  ws.send(JSON.stringify({ op: 'hello', secret, shell }));
+  ws.on('message', d => { const m = JSON.parse(d); if (m.op !== 'browse') return; got.push(m); if (answer) ws.send(JSON.stringify({ op: 'browsed', id: m.id, result: `${answer} did ${m.action}` })); });
+  await new Promise(r => ws.once('message', r));
+  return { ws, got, used: () => new Promise(r => { ws.send(JSON.stringify({ op: 'used' })); setTimeout(r, 50); }) };
+};
+
+test('the agent\'s browser: to the kind of window named (newest of it), else the one used last, else the newest; none open is said plainly; one that does not answer times out', async () => {
+  assert.equal((await fetch(`http://${base}/browse`, { method: 'POST', body: '{"action":"look"}' })).status, 401);
+  const tab = await shellWindow(false, 'tab');
+  const none = await browse({ action: 'look' });
+  assert.equal(none.status, 503);
+  assert.match(none.error, /No imperfect window with a browser is open/);
+  const desk = await shellWindow('desk', 'desk'), phone = await shellWindow('phone', 'phone');
+  assert.equal((await browse({ action: 'look' })).result, 'phone did look', 'none used: the newest');
+  await desk.used();
+  assert.deepEqual(await browse({ action: 'open', url: 'example.com' }), { status: 200, result: 'desk did open' }, 'the one used last');
+  assert.equal(desk.got.at(-1).url, 'example.com');
+  assert.equal(desk.got.at(-1).window, undefined);
+  assert.equal((await browse({ action: 'look', window: 'phone' })).result, 'phone did look', 'named: phone, though the desk was used last');
+  const phone2 = await shellWindow('phone', 'phone2');
+  assert.equal((await browse({ action: 'look', window: 'phone' })).result, 'phone2 did look', 'named: the newest of that kind');
+  assert.equal((await browse({ action: 'look', window: 'desk' })).result, 'desk did look');
+  assert.equal((await browse({ action: 'look', window: 'laptop' })).status, 400);
+  await phone.used();
+  assert.equal((await browse({ action: 'look' })).result, 'phone did look', 'the one used last, not the newest');
+  desk.ws.close();
+  await new Promise(r => setTimeout(r, 50));
+  const gone = await browse({ action: 'look', window: 'desk' });
+  assert.equal(gone.status, 503);
+  assert.match(gone.error, /No desk window/);
+  phone.ws.close();
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal((await browse({ action: 'look' })).result, 'phone2 did look', 'the one used last closed: the newest');
+  assert.equal(tab.got.length, 0, 'a plain tab is never asked');
+  phone2.ws.close();
+  // A window that never answers: 504 after the wait (1.5 s here, 45 s in use); its socket closing ends one at once.
+  const mute = await shellWindow('desk', null);
+  const slow = await browse({ action: 'look' });
+  assert.equal(slow.status, 504);
+  assert.match(slow.error, /did not answer/);
+  const closing = browse({ action: 'look' });
+  await new Promise(r => setTimeout(r, 100));
+  mute.ws.close();
+  assert.equal((await closing).status, 502);
+  tab.ws.close();
+  await new Promise(r => setTimeout(r, 50));
+});
+
+test('the agent\'s browser, upload: files under the home folder go to the window inline; anything else is refused', async () => {
+  const w = await shellWindow('phone', 'phone');
+  mkdirSync(join(home, 'pics'), { recursive: true });
+  writeFileSync(join(home, 'pics', 'a.png'), Buffer.from([137, 80, 78, 71, 0, 255]));
+  writeFileSync(join(home, 'pics', 'b.txt'), 'bee');
+  assert.equal((await browse({ action: 'upload', ref: 3, path: join(home, 'pics', 'a.png') })).result, 'phone did upload');
+  assert.deepEqual(w.got.at(-1).files, [{ name: 'a.png', type: 'image/png', data: Buffer.from([137, 80, 78, 71, 0, 255]).toString('base64') }]);
+  assert.equal(w.got.at(-1).ref, 3);
+  await browse({ action: 'upload', paths: [join(home, 'pics', 'a.png'), join(home, 'pics', 'b.txt')] });
+  assert.deepEqual(w.got.at(-1).files.map(f => [f.name, Buffer.from(f.data, 'base64').toString('latin1')]), [['a.png', '\x89PNG\x00\xff'], ['b.txt', 'bee']]);
+  const sent = w.got.length;
+  for (const [action, why] of [[{ action: 'upload' }, /needs path/], [{ action: 'upload', path: '/etc/hostname' }, /not under the home folder/],
+    [{ action: 'upload', path: join(home, 'pics', '..', '..', 'x') }, /No file|not under/], [{ action: 'upload', path: join(home, 'pics') }, /not a file/],
+    [{ action: 'upload', path: join(home, 'nothing.png') }, /No file/]]) {
+    const r = await browse(action);
+    assert.equal(r.status, 400, JSON.stringify(action));
+    assert.match(r.error, why);
+  }
+  assert.equal(w.got.length, sent, 'nothing refused reaches the window');
+  w.ws.close();
+});
+
+test('the phone app\'s update: 404 until published, then its version and the APK, behind the secret', async () => {
+  assert.equal((await fetch(`http://${base}/app/android.json`, { headers: auth })).status, 404);
+  mkdirSync(join(home, 'app'), { recursive: true });
+  writeFileSync(join(home, 'app', 'android.apk'), 'not really an apk');
+  writeFileSync(join(home, 'app', 'android.json'), JSON.stringify({ versionCode: 7, versionName: '2.0.7', size: 17 }));
+  assert.equal((await fetch(`http://${base}/app/android.json`)).status, 401);
+  assert.deepEqual(await fetch(`http://${base}/app/android.json`, { headers: auth }).then(r => r.json()), { versionCode: 7, versionName: '2.0.7', size: 17 });
+  assert.equal(await fetch(`http://${base}/app/android.apk`, { headers: auth }).then(r => r.text()), 'not really an apk');
+});
+
+test('imperfect\'s own MCP (outside.mjs): only with the secret in the header; threads, read, prompt with its reply, search', async () => {
+  const mcp = (msg, headers = auth) => fetch(`http://${base}/mcp`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', ...msg }) });
+  const tool = async (name, args) => (await mcp({ id: 9, method: 'tools/call', params: { name, arguments: args } }).then(r => r.json())).result;
+  assert.equal((await mcp({ id: 1, method: 'tools/list' }, {})).status, 401);
+  assert.equal((await mcp({ id: 1, method: 'tools/list' }, { authorization: 'Bearer wrong' })).status, 401);
+  assert.equal((await mcp({ id: 1, method: 'tools/list' }, { cookie: `imperfect=${secret}` })).status, 401, 'the page\'s cookie is not enough');
+  assert.equal((await fetch(`http://${base}/mcp`, { headers: auth })).status, 405);
+  const init = await mcp({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }).then(r => r.json());
+  assert.match(init.result.instructions, /imperfect/);
+  assert.equal((await mcp({ method: 'notifications/initialized' })).status, 202);
+  const { tools } = (await mcp({ id: 2, method: 'tools/list' }).then(r => r.json())).result;
+  assert.deepEqual(tools.map(t => t.name), ['threads', 'read', 'prompt', 'answer', 'search']);
+  const list = JSON.parse((await tool('threads', {})).content[0].text);
+  assert.ok(list.threads.some(t => t.id === 'shown1') && Array.isArray(list.harnesses));
+  assert.match((await tool('read', { thread: 'shown1' })).content[0].text, /#1 person: show me\n#2 shown: .*film\.mp4/);
+  assert.equal((await tool('read', { thread: '../x' })).isError, true);
+  assert.match((await tool('prompt', { thread: 'shown1', text: 'hello from outside' })).content[0].text, /^thread shown1\n\nheard: hello from outside$/);
+  assert.match((await tool('read', { thread: 'shown1', after: 5 })).content[0].text, /an agent: hello from outside[\s\S]*agent: heard: hello from outside/);
+  assert.equal((await tool('prompt', { text: 'hi', harness: 'pi' })).isError, true);
+  // A new thread on a harness found here (the stand-in answers for any): its log does not exist until it is ready.
+  if (list.harnesses.length) assert.match((await tool('prompt', { text: 'reply ok', cwd: home })).content[0].text, /^thread [0-9a-f]{8}\n\nheard: reply ok$/);
+  assert.match((await tool('search', { words: 'hello outside' })).content[0].text, /threads\/shown1  agent:/);
+});
+
+test('Settings, Harnesses: sign-in needs the secret, and a harness it knows', async () => {
+  assert.equal((await fetch(`http://${base}/harnesses`)).status, 401);
+  assert.equal((await fetch(`http://${base}/signin`, { method: 'POST', body: '{"harness":"claude","op":"start"}' })).status, 401);
+  const r = await fetch(`http://${base}/signin`, { method: 'POST', headers: auth, body: '{"harness":"nonesuch","op":"start"}' });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /not installed/);
+});
+
+test('apps: the person\'s own list and icons from the data folder; a program starts only by its name', async () => {
+  assert.deepEqual(await fetch(`http://${base}/apps`, { headers: auth }).then(r => r.json()), []);
+  mkdirSync(join(home, 'apps'), { recursive: true });
+  writeFileSync(join(home, 'apps', 'mail.png'), 'png');
+  writeFileSync(join(home, 'apps.json'), JSON.stringify([{ name: 'Mail', url: 'https://mail.example/', icon: 'mail.png' }, { name: 'Clock', command: [process.execPath, '-e', ''] }]));
+  assert.deepEqual(await fetch(`http://${base}/apps`, { headers: auth }).then(r => r.json()),
+    [{ name: 'Mail', url: 'https://mail.example/', icon: 'mail.png', program: false }, { name: 'Clock', program: true }]);
+  assert.equal(await fetch(`http://${base}/apps/mail.png`, { headers: auth }).then(r => r.text()), 'png');
+  assert.equal((await fetch(`http://${base}/apps/mail.png`)).status, 401);
+  const launch = app => fetch(`http://${base}/launch`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ app }) });
+  assert.equal((await launch('Clock')).status, 200);
+  assert.equal((await launch('Mail')).status, 400);
+  assert.equal((await launch('rm')).status, 400);
+});

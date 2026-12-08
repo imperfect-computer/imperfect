@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#BFBDBD">
+<title>imperfect</title>
+<link rel="icon" href="/favicon.svg">
+<script>try { document.documentElement.dataset.corners = JSON.parse(localStorage.corners); } catch {}
+// The phone app draws the page under its bars and says how much of each edge they take; the page keeps clear of them.
+window.imperfectEdges = e => { for (const k of ['top', 'right', 'bottom', 'left']) document.documentElement.style.setProperty(`--shell-${k}`, `${+e[k] || 0}px`); };
+try { if (window.imperfectShell?.edges) imperfectEdges(imperfectShell.edges()); } catch {}</script>
+<link rel="stylesheet" href="/style.css">
+<div id="app" class="home">
+  <nav id="dock" aria-label="imperfect">
+    <!-- stage 2: one icon per web-app panel here; the dot says which fills the floating panel -->
+    <button class="icon apps" id="apps" aria-label="Apps"></button>
+    <button class="icon sites" id="browser" aria-label="Browser"></button>
+    <button class="icon cog" id="settings" aria-label="Settings"></button>
+    <button class="icon usage" id="usage" aria-label="Usage"></button>
+  </nav>
+  <main id="main">
+    <header class="bar" id="dash-bar">
+      <button class="mic plus" id="new" aria-label="New thread"></button>
+      <button class="icon apps" id="dash-apps" aria-label="Apps"></button>
+      <button class="icon sites" id="dash-browser" aria-label="Browser"></button>
+      <button class="icon cog" id="dash-settings" aria-label="Settings"></button>
+      <button class="icon usage" id="dash-usage" aria-label="Usage"></button>
+    </header>
+    <header class="bar" id="bar">
+      <button class="icon back" id="back" aria-label="Back to the dashboard"><span class="badge" id="badge" hidden></span></button>
+      <span id="bar-mark"></span>
+      <div class="titles"><h1 id="title">New thread</h1><p id="model" hidden></p></div>
+      <button class="icon more" id="more" aria-label="This thread's settings"></button>
+    </header>
+    <p id="offline" hidden></p>
+    <div id="dash">
+      <section id="waiting" hidden>
+        <h2 class="label">Waiting on you <span class="count" id="waiting-count"></span></h2>
+        <div id="waiting-cards"></div>
+      </section>
+      <section id="offered" hidden><h2 class="label">Offered</h2><div id="offered-cards"></div></section>
+      <section id="busy" hidden><h2 class="label">Working</h2><div id="busy-rows"></div></section>
+      <section id="list">
+        <h2 class="label">Threads</h2>
+        <div id="threads"></div>
+        <p id="invite" hidden>Nothing here yet. Press plus and say what you want done.</p>
+        <button class="link" id="show-away" hidden></button>
+        <div id="away"></div>
+      </section>
+    </div>
+    <div id="log">
+      <p id="older" hidden>Loading earlier turns…</p>
+      <div id="turns"></div>
+      <div id="cut"></div>
+      <div id="pending"></div>
+      <div id="working" hidden><button id="working-what"></button><button class="ghost" id="stop">Stop</button></div>
+    </div>
+    <footer id="foot">
+      <div id="tray" hidden></div>
+      <div id="recorder" hidden>
+        <button class="ghost" id="rec-cancel">Cancel</button>
+        <span class="rec-dot"></span><span id="rec-time">0:00</span>
+        <canvas id="rec-level"></canvas>
+        <button class="fill" id="rec-send">Send</button>
+      </div>
+      <form id="composer">
+        <button type="button" class="icon plus" id="attach" aria-label="Attach files"></button>
+        <textarea id="text" rows="1" placeholder="Message" enterkeyhint="send"></textarea>
+        <button class="icon send" id="send" aria-label="Send" hidden></button>
+        <button type="button" class="mic" id="mic" aria-label="Speak"></button>
+      </form>
+      <p id="flash" hidden></p>
+    </footer>
+    <div id="menu" hidden></div>
+  </main>
+  <section id="panel" hidden>
+    <header><span id="panel-nav" hidden><button class="icon back" id="web-back" aria-label="Back"></button><button class="icon forward" id="web-fwd" aria-label="Forward"></button><button class="icon reload" id="web-reload" aria-label="Reload"></button></span>
+      <form id="web-go" hidden><input id="web-url" placeholder="Address or words" enterkeyhint="go" spellcheck="false" autocapitalize="off"></form><span class="name" id="panel-name"></span><span id="panel-agent" hidden>an agent is using this</span><a class="link" id="panel-tab" target="_blank" rel="noopener">New tab</a><a class="icon download" id="panel-down" aria-label="Download"></a><button class="icon minimize" id="panel-mini" aria-label="Minimize" hidden></button><button class="icon expand" id="panel-full" aria-label="Full screen" hidden></button><button class="icon close" id="panel-close" aria-label="Close"></button></header>
+    <div id="panel-body"></div>
+    <div id="panel-grip" hidden></div>
+  </section>
+  <div id="scrim" hidden></div>
+  <div id="sheet" hidden role="dialog"></div>
+</div>
+<input type="file" id="files" multiple hidden>
+<script type="module" src="/app.js"></script>
