@@ -154,6 +154,7 @@ class MainActivity : AppCompatActivity() {
       "view:function(o){imperfectAndroid.view(typeof o==='string'?o:JSON.stringify(o))}," +
       "viewDo:function(a){imperfectAndroid.viewDo(String(a))}," +
       "viewEval:function(i,j){imperfectAndroid.viewEval(String(i),String(j))}," +
+      "viewShot:function(i,a){imperfectAndroid.viewShot(String(i),String(a))}," +
       "viewType:function(t){imperfectAndroid.viewType(String(t))},viewKey:function(k){imperfectAndroid.viewKey(String(k))}," +
       "edges:function(){return JSON.parse(imperfectAndroid.edges())}};"
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
@@ -238,6 +239,7 @@ class MainActivity : AppCompatActivity() {
     @JavascriptInterface fun view(json: String) = runOnUiThread { panel.place(json) }
     @JavascriptInterface fun viewDo(what: String) = runOnUiThread { panel.act(what) }
     @JavascriptInterface fun viewEval(id: String, js: String) = runOnUiThread { panel.eval(id, js) }
+    @JavascriptInterface fun viewShot(id: String, at: String) = runOnUiThread { panel.shot(id, at) }
     @JavascriptInterface fun viewType(text: String) = runOnUiThread { panel.type(text) }
     @JavascriptInterface fun viewKey(key: String) = runOnUiThread { panel.key(key) }
     @JavascriptInterface fun edges(): String = edgesNow

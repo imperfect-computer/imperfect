@@ -8,7 +8,7 @@ export const id = 'codex';
 
 export async function detect() {
   let version = null;
-  try { version = /\d+\.\d+\.\d+/.exec(execFileSync('codex', ['--version'], { encoding: 'utf8' }))?.[0] ?? null; } catch {}
+  try { version = /\d+\.\d+\.\d+/.exec(execFileSync('codex', ['--version'], { encoding: 'utf8', timeout: 5000 }))?.[0] ?? null; } catch {}
   return { installed: Boolean(version), version, can: { steer: true, images: true, subagents: true, limits: true } };
 }
 

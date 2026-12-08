@@ -30,7 +30,7 @@ export function pairing(version, sdk = JSON.parse(readFileSync(new URL('manifest
 export async function detect() {
   const exe = executable();
   let version = null, notice = null;
-  try { version = /^[\d.]+/.exec(execFileSync(exe, ['--version'], { encoding: 'utf8' }))?.[0] ?? null; } catch {}
+  try { version = /^[\d.]+/.exec(execFileSync(exe, ['--version'], { encoding: 'utf8', timeout: 5000 }))?.[0] ?? null; } catch {}
   try { notice = pairing(version); } catch {}
   return { installed: Boolean(version), version, notice, can: { steer: true, images: true, subagents: true, limits: true } };
 }

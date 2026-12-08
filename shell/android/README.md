@@ -24,7 +24,10 @@ app owns only what a page cannot do on a phone:
   `imperfectShell.viewType(text)` and `viewKey(key)` type into that view as a keyboard does (real key events, or the
   keyboard's input connection for text no key map holds), so a page's scripts believe them. With `mini: true` in
   `view(…)` the view is the panel minimized: it takes no touches; a drag moves it and the page is told where with
-  `window.imperfectViewMini({x, y})`, a tap with `window.imperfectViewMini()`.
+  `window.imperfectViewMini({x, y})`, a tap with `window.imperfectViewMini()`. With `full: {w, h}` beside it the view
+  keeps that size and is drawn scaled into `rect`, so the page keeps its layout. `imperfectShell.viewShot(id, at)`
+  answers `imperfectViewResult(id, '{"image": <base64 PNG>}')`: the view as drawn, or the part `at` names in fractions
+  of it (`{x, y, w, h}`, or `null`), at most 1200 pixels on its longer side.
 - **Its own update.** Coming to the front, at most every five minutes, it asks the paired server for
   `/app/android.json`; a higher versionCode than its own is offered in one dialog ("A new version of imperfect is
   ready.", Update or Later; Later holds for that version until the app is opened fresh). Update downloads

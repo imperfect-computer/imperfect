@@ -1,8 +1,8 @@
 // Drives the desk app from inside, for proofs without a screen: `electron test/drive.mjs <scenario>
 // --user-data-dir=<empty folder>` (see test/headless.sh). It stands in a small server for the page (test/page.html),
 // answers the permission dialog itself, records what would leave for the system's browser, then loads main.mjs
-// and checks. Pictures go to ../../shots/desk (git-ignored). Scenarios: real, web, google, pair, unreachable, second.
-import { app, BrowserWindow, WebContentsView, clipboard, dialog, session, shell, webContents } from 'electron';
+// and checks. Pictures go to ../../shots/desk (git-ignored). Scenarios: real, welcome, web, google, pair, unreachable, second.
+import { app, BrowserWindow, WebContentsView, clipboard, dialog, nativeImage, session, shell, webContents } from 'electron';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 setTimeout(() => { console.log('FAIL: timed out'); app.exit(2); }, 150000).unref();
-const scenario = process.argv.find(a => ['real', 'browse', 'typing', 'agent', 'web', 'google', 'google-views', 'apps', 'pair', 'unreachable', 'second'].includes(a));
+const scenario = process.argv.find(a => ['real', 'welcome', 'browse', 'typing', 'agent', 'web', 'google', 'google-views', 'apps', 'pair', 'unreachable', 'second'].includes(a));
 const SHOTS = join(import.meta.dirname, '../../../shots', ['browse', 'typing', 'agent'].includes(scenario) ? 'browse' : 'desk');
 mkdirSync(SHOTS, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), 'desk-'));
@@ -65,7 +65,7 @@ function fixture(port = 0) {
 }
 
 let server;
-if (!['real', 'browse', 'typing', 'agent', 'apps'].includes(scenario)) {
+if (!['real', 'welcome', 'browse', 'typing', 'agent', 'apps'].includes(scenario)) {
   process.env.IMPERFECT_HOME = tmp;
   if (scenario !== 'unreachable') server = await fixture();
   const port = server?.address().port ?? 5999;
@@ -118,7 +118,7 @@ try {
         await shot(w, picture.name);
       }
       const r = await asked;
-      console.log(`--- ${JSON.stringify(action)}\n${(r.result ?? `ERROR ${r.error}`).slice(0, 700)}`);
+      console.log(`--- ${JSON.stringify(action)}\n${(r.result?.text ?? r.result ?? `ERROR ${r.error}`).slice(0, 700)}`);
       return r;
     };
     const ref = (text, re) => Number(new RegExp(`\\[(\\d+)\\] ${re.source}`).exec(text)?.[1]);
@@ -143,12 +143,25 @@ try {
       r = await browse({ action: 'look' });
       check(/sent acme-labs 123456 987654/.test(r.result), `Enter submitted, with both codes whole: ${/sent [^\n]*|not sent/.exec(r.result)?.[0]}`);
       await shot(w, 'browse-typing.png');
+      // see: a picture of what the browser shows, or of one element.
+      const pic = (r, name) => { if (r.result?.image) writeFileSync(join(SHOTS, name), Buffer.from(r.result.image, 'base64')); return r.result?.image ? nativeImage.createFromBuffer(Buffer.from(r.result.image, 'base64')).getSize() : {}; };
+      const wide = guest().executeJavaScript('innerWidth');
+      r = await browse({ action: 'see' });
+      const size = pic(r, 'browse-see.png');
+      check(size.width > 0 && size.width <= 1200 && size.height <= 1200 && /What the browser shows/.test(r.result.text), `see: a picture of the page, ${size.width}x${size.height}`);
+      r = await browse({ action: 'see', ref: await field('Organization name') });
+      const one = pic(r, 'browse-see-field.png');
+      check(one.width > 0 && one.width < size.width && one.height < size.height / 4, `see with a ref: just the field, ${one.width}x${one.height}`);
       // Minimized: a small window that keeps its page and still answers the agent; dragged, then a tap brings it back.
       const js = c => w.webContents.executeJavaScript(c);
       await js('document.getElementById("panel-mini").click()'); await wait(800);
       const box = JSON.parse(await js('JSON.stringify((({x, y, width, height}) => ({x, y, width, height}))(document.getElementById("panel").getBoundingClientRect()))'));
       check(await js('document.getElementById("app").classList.contains("mini")') && box.width < 400, `minimized to a small window (${Math.round(box.width)}x${Math.round(box.height)} at ${Math.round(box.x)},${Math.round(box.y)})`);
       await shot(w, 'browse-mini.png');
+      check(Math.abs(await guest().executeJavaScript('innerWidth') - await wide) < 2, `minimized, the page keeps its full width (${await wide})`);
+      r = await browse({ action: 'see' });
+      const small = pic(r, 'browse-see-mini.png');
+      check(Math.abs(small.width - size.width) < 2 && Math.abs(small.height - size.height) < 2, `see while minimized: the full-size page, ${small.width}x${small.height}`);
       r = await browse({ action: 'type', ref: await field('Organization name'), text: 'small' });
       check(/It holds "small"/.test(r.result) && await js('document.getElementById("app").classList.contains("mini")'), `the agent types into it while it is small, and it stays small: ${r.result.slice(0, 60)}`);
       const at = { x: box.x + 40, y: box.y + 40 };
@@ -296,6 +309,18 @@ try {
     g.setUserAgent(fresh.getUserAgent().replace(/ imperfect\/\S+/, ''));
     console.log('without the app name:', g.getUserAgent());
     await signIn(g, 'google-webview-electron.png');
+  }
+
+  if (scenario === 'welcome') {
+    // A server (a trial one, by IMPERFECT_V2_PORT and IMPERFECT_HOME) whose harnesses are none signed in: the first screen.
+    const w = await until('the window', () => main()?.webContents.getURL().startsWith('http') && main());
+    w.setContentSize(1280, 800);
+    await settled(w.webContents);
+    const shown = () => w.webContents.executeJavaScript('!document.getElementById("welcome").hidden && document.querySelectorAll("#welcome .harness").length');
+    check(await until('the sign-in screen', shown, 30000) === 4, 'it opens on signing in, the four harnesses listed');
+    await wait(500); await shot(w, 'welcome.png');
+    check(await w.webContents.executeJavaScript('document.querySelector("#welcome .fill").disabled'), 'Continue waits for one signed in');
+    w.setContentSize(400, 820); await wait(800); await shot(w, 'welcome-phone.png');
   }
 
   if (scenario === 'apps') {

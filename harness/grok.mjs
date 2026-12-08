@@ -8,7 +8,7 @@ export const id = 'grok';
 
 export async function detect() {
   let version = null;
-  try { version = /\d+\.\d+\.\d+/.exec(execFileSync('grok', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))?.[0] ?? null; } catch {}
+  try { version = /\d+\.\d+\.\d+/.exec(execFileSync('grok', ['--version'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }))?.[0] ?? null; } catch {}
   return { installed: Boolean(version), version, can: { steer: false, images: true, subagents: true, limits: false } };
 }
 

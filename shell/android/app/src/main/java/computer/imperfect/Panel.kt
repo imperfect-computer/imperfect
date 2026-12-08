@@ -2,8 +2,10 @@ package computer.imperfect
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Outline
 import android.os.SystemClock
+import android.util.Base64
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -19,6 +21,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 /**
  * The floating panel's web view: one real WebView over the page, placed by the
@@ -30,7 +33,10 @@ class Panel(private val activity: MainActivity, private val root: FrameLayout, p
   private var view: WebView? = null
   private var radiusPx = 0f
 
-  /** `{url?, rect: {x, y, w, h} | null, radius}` in CSS pixels. */
+  /**
+   * `{url?, rect: {x, y, w, h} | null, radius, mini, full?: {w, h}}` in CSS pixels. Minimized, the view keeps its full
+   * size and is drawn scaled into the small rectangle: laid out small, a shop asked to rotate the phone (9 Dec).
+   */
   fun place(json: String) {
     val o = runCatching { JSONObject(json) }.getOrNull() ?: return
     val rect = o.optJSONObject("rect")
@@ -39,8 +45,12 @@ class Panel(private val activity: MainActivity, private val root: FrameLayout, p
     if (rect == null) { view?.visibility = View.GONE; return }
     val v = view ?: make().also { view = it }
     val d = activity.resources.displayMetrics.density
-    radiusPx = (o.optDouble("radius", 0.0) * d).toFloat()
-    v.layoutParams = FrameLayout.LayoutParams((rect.optDouble("w") * d).toInt(), (rect.optDouble("h") * d).toInt())
+    val full = o.optJSONObject("full")
+    val size = full ?: rect
+    val scale = if (full == null) 1f else (rect.optDouble("w") / full.optDouble("w")).toFloat()
+    radiusPx = (o.optDouble("radius", 0.0) * d).toFloat() / scale
+    v.layoutParams = FrameLayout.LayoutParams((size.optDouble("w") * d).toInt(), (size.optDouble("h") * d).toInt())
+    v.pivotX = 0f; v.pivotY = 0f; v.scaleX = scale; v.scaleY = scale
     // The page's CSS pixels start at the page view's own corner.
     val at = page()
     v.translationX = (at?.x ?: 0f) + (rect.optDouble("x") * d).toFloat()
@@ -85,9 +95,29 @@ class Panel(private val activity: MainActivity, private val root: FrameLayout, p
 
   /** The agent's browser: `js` run in this view, its value handed back to the page as `imperfectViewResult(id, json)`. */
   fun eval(id: String, js: String) {
-    val back = { json: String? -> page()?.evaluateJavascript("window.imperfectViewResult && window.imperfectViewResult(${JSONObject.quote(id)}, ${JSONObject.quote(json ?: "null")})", null); Unit }
-    val v = view ?: return back("{\"error\":\"The browser is not open.\"}")
-    v.evaluateJavascript(js) { back(it) }
+    val v = view ?: return answer(id, "{\"error\":\"The browser is not open.\"}")
+    v.evaluateJavascript(js) { answer(id, it) }
+  }
+  private fun answer(id: String, json: String?) {
+    page()?.evaluateJavascript("window.imperfectViewResult && window.imperfectViewResult(${JSONObject.quote(id)}, ${JSONObject.quote(json ?: "null")})", null)
+  }
+
+  /**
+   * The agent's eyes: what the view shows (at its full size, even minimized), or the part `at` names in fractions of
+   * it `{x, y, w, h}`, as a PNG at most 1200 pixels on its longer side, answered as `{image}` (base64).
+   */
+  fun shot(id: String, at: String) {
+    val v = view?.takeIf { it.width > 0 && it.height > 0 } ?: return answer(id, "{\"error\":\"The browser is not open.\"}")
+    val all = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
+    val f = runCatching { JSONObject(at) }.getOrNull()
+    val x = ((f?.optDouble("x") ?: 0.0) * v.width).toInt().coerceIn(0, v.width - 1)
+    val y = ((f?.optDouble("y") ?: 0.0) * v.height).toInt().coerceIn(0, v.height - 1)
+    val w = ((f?.optDouble("w") ?: 1.0) * v.width).toInt().coerceIn(1, v.width - x)
+    val h = ((f?.optDouble("h") ?: 1.0) * v.height).toInt().coerceIn(1, v.height - y)
+    val k = minOf(1f, 1200f / maxOf(w, h))
+    val part = Bitmap.createScaledBitmap(Bitmap.createBitmap(all, x, y, w, h), maxOf(1, (w * k).toInt()), maxOf(1, (h * k).toInt()), true)
+    val png = ByteArrayOutputStream().also { part.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    answer(id, JSONObject().put("image", Base64.encodeToString(png, Base64.NO_WRAP)).toString())
   }
 
   /**

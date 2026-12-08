@@ -267,6 +267,11 @@ test('Settings, Harnesses: sign-in needs the secret, and a harness it knows', as
   const r = await fetch(`http://${base}/signin`, { method: 'POST', headers: auth, body: '{"harness":"nonesuch","op":"start"}' });
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /not installed/);
+  // The first screen asks this: all four, each installed or not, and each installed one signed in, not, or not known.
+  const list = await fetch(`http://${base}/harnesses`, { headers: auth }).then(r => r.json());
+  assert.deepEqual(list.map(x => x.id), ['claude', 'codex', 'grok', 'antigravity']);
+  assert.ok(list.every(x => x.installed === false ? x.install : [true, false, null].includes(x.signedIn)), JSON.stringify(list));
+  assert.match(await fetch(`http://${base}/`).then(r => r.text()), /id="welcome"/);
 });
 
 test('apps: the person\'s own list and icons from the data folder; a program starts only by its name', async () => {

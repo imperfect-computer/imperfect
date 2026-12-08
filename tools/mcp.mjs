@@ -19,14 +19,15 @@ const TOOLS = [
     inputSchema: { type: 'object', required: ['title', 'body'], properties: { title: { type: 'string' }, body: { type: 'string' } } } },
   { name: 'browser', description: 'Work the browser in the person\'s own imperfect window, signed in where they are, while they watch. '
       + '`open` an address (or plain words, for a Google search) and get what `look` gives: the page\'s address, title and text, with a numbered ref on everything that can be pressed or typed into. '
+      + '`see` gives a picture of what the browser shows (its pictures, a preview, the layout), or of one element with `ref`. '
       + 'Refs hold only for that page: look again after it changes. `type` replaces what is in the field (`submit` presses Enter after). '
       + '`upload` puts files from this computer (`path`, or `paths` for several) into the page\'s file field, no picker: `ref` is the field or the button that would open the picker. '
       + 'If the person named a browser (desk or phone), pass it as `window`; otherwise leave it out. '
       + 'Ask the person before sending, buying, posting or deleting anything. If no imperfect window is open it says so: tell them.',
     inputSchema: { type: 'object', required: ['action'], properties: {
-      action: { type: 'string', enum: ['open', 'look', 'click', 'type', 'key', 'scroll', 'back', 'forward', 'upload'] },
+      action: { type: 'string', enum: ['open', 'look', 'see', 'click', 'type', 'key', 'scroll', 'back', 'forward', 'upload'] },
       window: { type: 'string', enum: ['desk', 'phone'], description: 'only when the person named which browser' },
-      url: { type: 'string', description: 'open: an address, or words to search for' }, ref: { type: 'number', description: 'click, type, upload: the number look gave it' },
+      url: { type: 'string', description: 'open: an address, or words to search for' }, ref: { type: 'number', description: 'click, type, upload, see: the number look gave it' },
       path: { type: 'string', description: 'upload: a file' }, paths: { type: 'array', items: { type: 'string' }, description: 'upload: several files' },
       text: { type: 'string', description: 'type: what to type' }, submit: { type: 'boolean', description: 'type: press Enter after' },
       key: { type: 'string', description: 'key: Enter, Escape, Tab, ArrowDown, PageDown…' }, dy: { type: 'number', description: 'scroll: pixels down, negative for up (default most of a screen)' } } } },
@@ -40,6 +41,7 @@ async function browser(args) {
     if (Array.isArray(args.paths)) args.paths = args.paths.map(p => resolve(String(p)));
     const r = await fetch(`http://127.0.0.1:${process.env.IMPERFECT_V2_PORT ?? 5070}/browse`, { method: 'POST', headers: { authorization: `Bearer ${secret}` }, body: JSON.stringify(args) });
     const a = await r.json().catch(() => ({ error: `the server answered ${r.status}` }));
+    if (a.result?.image) return { text: a.result.text, image: a.result.image }; // see: a picture, PNG
     return a.error ? { text: a.error, error: true } : { text: typeof a.result === 'string' ? a.result : JSON.stringify(a.result) };
   } catch (e) { return { text: `imperfect's server could not be reached (${e.message})`, error: true }; }
 }
@@ -75,6 +77,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
   if (method !== 'tools/call') return out({ id: rpc, error: { code: -32601, message: `No method ${method}` } });
   if (!TOOLS.some(t => t.name === params.name)) return out({ id: rpc, error: { code: -32602, message: `No tool ${params.name}` } });
   const result = params.name === 'browser' ? await browser(params.arguments ?? {}) : await toThread(params.name, params.arguments ?? {});
-  out({ id: rpc, result: { content: [{ type: 'text', text: result.text }], ...(result.error ? { isError: true } : {}) } });
+  const content = [{ type: 'text', text: result.text }, ...(result.image ? [{ type: 'image', data: result.image, mimeType: 'image/png' }] : [])];
+  out({ id: rpc, result: { content, ...(result.error ? { isError: true } : {}) } });
 });
 process.stdin.on('end', () => process.exit(0));

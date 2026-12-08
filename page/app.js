@@ -102,7 +102,8 @@ function receive(msg) {
     // A different version on reconnect: reload once nothing he is writing or saying would be lost.
     if (state.version && msg.version !== state.version) state.stale = true;
     state.version ??= msg.version;
-    retry = 0; state.voice = msg.voice; state.harnesses = msg.harnesses; setOnline(true); send({ op: 'threads' }); resume(); flush(); }
+    retry = 0; state.voice = msg.voice; state.harnesses = msg.harnesses; setOnline(true); send({ op: 'threads' }); resume(); flush();
+    if (!state.welcomed) { state.welcomed = true; welcome(); } }
   else if (msg.op === 'threads') gotThreads(msg.threads);
   else if (msg.op === 'created') { creating.get(msg.ref)?.(msg.thread); creating.delete(msg.ref); }
   else if (msg.op === 'read') gotRead(msg);
@@ -672,10 +673,13 @@ $('panel-full').onclick = () => { $('app').classList.toggle('app-full'); place()
 $('panel').addEventListener('animationend', place); // placed again once its entrance has settled
 // Minimized (his word, 8 Dec): the panel's web view shrinks to a small window over the screen, like a phone's
 // picture-in-picture; the page in it keeps running and the agent's browser still works it. While it is small the
-// thread and the dashboard are his as if no panel were open; a tap on it brings it back as it was.
+// thread and the dashboard are his as if no panel were open; a tap on it brings it back as it was. The web view keeps
+// the size it had and is only drawn smaller (9 Dec): laid out small, a shop said "Please rotate your device".
 function minimize() {
-  const app = $('app');
-  web.mini = { full: app.classList.contains('app-full') };
+  const app = $('app'), { width: w, height: h } = $('panel-body').getBoundingClientRect();
+  const k = Math.min(Math.min(innerWidth * 0.42, 360) / w, innerHeight * 0.4 / h);
+  web.mini = { full: app.classList.contains('app-full'), w, h };
+  for (const [name, v] of [['w', `${w}px`], ['h', `${h}px`], ['k', k]]) $('panel').style.setProperty(`--mini-${name}`, v);
   app.classList.remove('with-panel', 'app-full');
   app.classList.add('mini');
   $('panel-grip').hidden = false;
@@ -752,7 +756,8 @@ function place() {
   placed = said;
   if (!there) { shell.viewDo('close'); if (p?.url) p.load = true; }   // closed for real: it comes back where it was
   if (url) p.load = false;
-  shell.view(JSON.stringify({ ...(url ? { url } : {}), rect, radius, mini: Boolean(web.mini) }));
+  // Minimized, the view keeps its full size (full) and is drawn at the small rectangle's scale.
+  shell.view(JSON.stringify({ ...(url ? { url } : {}), rect, radius, mini: Boolean(web.mini), ...(web.mini && { full: { w: web.mini.w, h: web.mini.h } }) }));
 }
 // What the shell's web view says: the address line and the three icons follow it.
 globalThis.imperfectView = ({ url, title, canBack, canForward, loading }) => {
@@ -905,6 +910,10 @@ function hand(a) {
   const el = refs[Number(a.ref) - 1];
   if (!el?.isConnected) return { error: `There is no ref ${a.ref} on this page now: look again.` };
   el.scrollIntoView({ block: 'center', inline: 'center' });
+  if (a.action === 'frame') { // where it is now, in fractions of what is in view, for see
+    const r = el.getBoundingClientRect(), v = visualViewport;
+    return { ok: '', at: { x: (r.left - v.offsetLeft) / v.width, y: (r.top - v.offsetTop) / v.height, w: r.width / v.width, h: r.height / v.height } };
+  }
   if (a.action === 'click') {
     const r = el.getBoundingClientRect(), at = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
     for (const t of ['pointerdown', 'mousedown']) el.dispatchEvent(new (t[0] === 'p' ? PointerEvent : MouseEvent)(t, at));
@@ -978,6 +987,25 @@ async function typeTrusted(a) {
   const holds = got.secret ? '' : ` It holds "${String(got.ok).slice(0, 200)}".`;
   return { ok: `Typed into [${a.ref}]${each ? ` one character at a time across its ${text.length} fields` : ''}${a.submit ? ' and pressed Enter' : ''}.${holds} ${at()}` };
 }
+// see: what the web view shows, as a picture (PNG, at most 1200 pixels on its longer side), or the part of it that ref
+// is, scrolled into view. A minimized panel is seen at its full size.
+async function see(a) {
+  const f = a.ref == null ? null : await inView({ action: 'frame', ref: a.ref });
+  if (f?.error) return f;
+  if (f) await pause(300);
+  const what = `What the browser shows${f ? ` of [${a.ref}]` : ''}. ${at()}`;
+  if (shell.kind === 'electron') {
+    const all = await web.el.capturePage(), { width, height } = all.getSize(), c = { x: 0, y: 0, w: 1, h: 1, ...f?.at };
+    const x = Math.max(0, Math.round(c.x * width)), y = Math.max(0, Math.round(c.y * height));
+    const w = Math.max(1, Math.min(width - x, Math.round(c.w * width))), h = Math.max(1, Math.min(height - y, Math.round(c.h * height))), k = Math.min(1, 1200 / Math.max(w, h));
+    const part = all.crop({ x, y, width: w, height: h }).resize({ width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) });
+    return { ok: { text: what, image: part.toDataURL().split(',')[1] } };
+  }
+  if (!shell.viewShot) return { error: 'This phone app cannot see the page yet: it needs its update.' };
+  const id = String(Math.random()).slice(2);
+  const r = JSON.parse(await new Promise(done => { evals.set(id, done); shell.viewShot(id, JSON.stringify(f?.at ?? null)); }) || 'null');
+  return r?.image ? { ok: { text: what, image: r.image } } : { error: r?.error ?? 'The phone did not see the page.' };
+}
 // Loading has settled (or ten seconds passed).
 async function settled() { await pause(500); for (const end = Date.now() + 10000; Date.now() < end && (web.loading || !web.url || web.url === 'about:blank' || shell.kind === 'electron' && !web.el?.ready); ) await pause(150); await pause(300); }
 let agents = 0;
@@ -995,7 +1023,7 @@ async function browse({ id, op, ...a }) {
       for (const [i, f] of (a.files ?? []).entries()) for (let o = 0; o < f.data.length || !o; o += 1e6) await inView({ action: 'put', i, fresh: !i && !o, data: f.data.slice(o, o + 1e6) });
       a = { action: 'upload', ref: a.ref, files: (a.files ?? []).map(f => ({ name: f.name, type: f.type, length: f.data.length })) };
     }
-    const r = moves && a.action !== 'open' ? { ok: `Went ${a.action}. ${at()}` } : a.action === 'type' && trusted() ? await typeTrusted(a)
+    const r = moves && a.action !== 'open' ? { ok: `Went ${a.action}. ${at()}` } : a.action === 'see' ? await see(a) : a.action === 'type' && trusted() ? await typeTrusted(a)
       : a.action === 'key' && trusted() ? (await shellKey(String(a.key || 'Enter')), { ok: `Pressed ${a.key || 'Enter'}. ${at()}` }) : await inView(moves ? { action: 'look' } : a);
     if (r.error) throw new Error(r.error);
     if (['click', 'type', 'key', 'upload'].includes(a.action)) { await settled(); r.ok = r.ok.replace(/Now at .*$/, `${at()} Look again before using refs.`); }
@@ -1076,9 +1104,10 @@ function windowSettings() {
   const showLink = h('button', 'link', 'Show the link');
   showLink.onclick = () => showLink.replaceWith(h('code', null, link));
   pair.append(showLink, copy);
-  const box = h('div'), body = h('div', 'sheet-body settings');
+  const box = h('div'), body = h('div', 'sheet-body settings'), again = h('button', 'link', 'Open the sign-in screen');
+  again.onclick = () => { closePanel(); welcome(true); };
   body.append(
-    h('h3', null, 'Harnesses'), box,
+    h('h3', null, 'Harnesses'), box, again,
     h('h3', null, 'Look'), field('Corners', seg('corners', 'rounded', [['rounded', 'Rounded'], ['square', 'Square']], corners)),
     h('h3', null, 'Pair another device'), h('p', 'hint', 'Open this link on the other device. Anyone with it can use imperfect.'), pair,
     h('h3', null, 'This computer'),
@@ -1098,6 +1127,8 @@ async function harnesses(box, list) {
   if (!box.isConnected) return;
   clearTimeout(box.again);
   if (list?.some(x => x.signin && !x.signin.error)) box.again = setTimeout(() => harnesses(box), 3000); // until it is done
+  else if (box.watch) box.again = setTimeout(() => harnesses(box), 5000); // the first screen: one signed in from a terminal shows too
+  box.onlist?.(list);
   const sig = JSON.stringify(list);
   if (sig === box.sig) return; // the same: a code being typed stays
   box.sig = sig;
@@ -1145,6 +1176,25 @@ function harnessRow(box, x) {
     row.append(out);
   }
   return row;
+}
+// The first screen (his word, 9 Dec): with no harness signed in (a fresh install), the window opens on signing in to
+// them, the same rows as Settings, kept up to date; Continue once one is. Settings brings it back. A harness whose state
+// is not known does not bring it up by itself.
+async function welcome(asked) {
+  const list = await fetch('/harnesses', { headers: auth }).then(r => r.ok ? r.json() : null, () => null);
+  if (!asked && (!list || list.some(x => x.signedIn !== false && x.installed))) return;
+  const box = h('div'), go = h('button', 'fill wide', 'Continue');
+  box.watch = true;
+  box.onlist = l => { go.disabled = !l?.some(x => x.signedIn); };
+  go.onclick = () => { clearTimeout(box.again); $('welcome').replaceChildren(); $('welcome').hidden = true; $('app').classList.remove('welcome'); };
+  const col = h('div', 'settings');
+  col.append(h('h1', null, 'Sign in to your agents'),
+    h('p', 'hint', 'imperfect works through the coding agents on this computer, each with your own subscription. Sign in to at least one; each does it on its own page, and imperfect never sees a password or a token.'),
+    box, go, h('p', 'hint', 'Settings, Harnesses brings this back.'));
+  $('welcome').replaceChildren(col);
+  $('welcome').hidden = false;
+  $('app').classList.add('welcome');
+  harnesses(box, list);
 }
 $('settings').onclick = $('dash-settings').onclick = () => $('settings').classList.contains('on') ? closePanel() : windowSettings();
 

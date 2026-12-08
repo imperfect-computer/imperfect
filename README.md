@@ -18,7 +18,7 @@ address. Run it again to update.
 - At least one harness, installed and signed in with your own subscription:
   [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex),
   [Grok Build](https://x.ai/cli), [Antigravity](https://antigravity.google/docs/getting-started/) (its `agy` CLI,
-  driven unmodified over the Agent Client Protocol, as Google's terms allow). Sign in from Settings, Harnesses.
+  driven unmodified over the Agent Client Protocol, as Google's terms allow). With none signed in, the page opens on signing in to them; later, from Settings, Harnesses.
 
 ## How it is laid out
 

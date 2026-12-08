@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -134,8 +135,8 @@ test('read: log lines from..to in one answer, or the last ones', async () => {
 });
 
 // What a harness does: starts the MCP server and speaks JSON-RPC to it.
-function mcp() {
-  const child = spawn(process.execPath, [join(code, 'tools/mcp.mjs'), id], { env: { PATH: process.env.PATH, IMPERFECT_HOME: home } });
+function mcp(more = {}) {
+  const child = spawn(process.execPath, [join(code, 'tools/mcp.mjs'), id], { env: { PATH: process.env.PATH, IMPERFECT_HOME: home, ...more } });
   processes.push(child);
   const replies = new Map();
   createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); replies.set(m.id, m); check(); });
@@ -168,6 +169,22 @@ test('the kernel tools through the stdio MCP server', async () => {
   assert.equal((await event('prompt', e => e.from === 'answer')).blocks[0].text, 'Answer to "Pear or plum?": Pear');
   await event('message', e => e.text === 'heard: Answer to "Pear or plum?": Pear');
   assert.deepEqual(readMeta(id).asked, []);
+});
+
+test('the browser through the MCP server: see answers with the picture as an image', async () => {
+  writeFileSync(join(home, 'secret'), 'test-secret');
+  const asked = [];
+  const server = createServer(async (req, res) => {
+    let body = ''; for await (const c of req) body += c;
+    asked.push({ auth: req.headers.authorization, path: req.url, action: JSON.parse(body) });
+    res.end(JSON.stringify({ result: { text: 'What the browser shows. Now at x.', image: PNG.toString('base64') } }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const call = mcp({ IMPERFECT_V2_PORT: String(server.address().port) });
+  const seen = await call('tools/call', { name: 'browser', arguments: { action: 'see', ref: 4 } });
+  server.close();
+  assert.deepEqual(asked, [{ auth: 'Bearer test-secret', path: '/browse', action: { action: 'see', ref: 4 } }]);
+  assert.deepEqual(seen.result.content, [{ type: 'text', text: 'What the browser shows. Now at x.' }, { type: 'image', data: PNG.toString('base64'), mimeType: 'image/png' }]);
 });
 
 test('uploads in a prompt: a picture as a picture, other files by their path', async () => {

@@ -57,7 +57,8 @@ with it named, or it falls back to OpenGL and says so on stderr:
 the test) and writes pictures to `shots/desk/` at the repository's root. `test/headless.sh <scenario>` runs it with
 no screen, on a headless sway. Scenarios: `real`, `browse` (the agent's browser through the real server: open,
 look, click, type with submit, back; pictures in `shots/browse/`), `typing` (real typing into a form that believes
-only real input, a split code, a key, Enter; then the panel minimized, typed into, dragged and brought back), `apps`
+only real input, a split code, a key, Enter; `see`, whole and one field; then the panel minimized, still laid out at
+full size and seen so, typed into, dragged and brought back), `apps`
 (the person's own apps from the drawer), `agent` (connects and waits two minutes for an
 agent's turn), `web`, `google`, `pair`, `unreachable`, `second`.
 
