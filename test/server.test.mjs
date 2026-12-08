@@ -216,7 +216,7 @@ test('the agent\'s browser, upload: files under the home folder go to the window
   await browse({ action: 'upload', paths: [join(home, 'pics', 'a.png'), join(home, 'pics', 'b.txt')] });
   assert.deepEqual(w.got.at(-1).files.map(f => [f.name, Buffer.from(f.data, 'base64').toString('latin1')]), [['a.png', '\x89PNG\x00\xff'], ['b.txt', 'bee']]);
   const sent = w.got.length;
-  for (const [action, why] of [[{ action: 'upload' }, /needs path/], [{ action: 'upload', path: '/etc/hostname' }, /not under the home folder/],
+  for (const [action, why] of [[{ action: 'upload' }, /needs path/], [{ action: 'upload', path: '/etc/hosts' }, /not under the home folder/],
     [{ action: 'upload', path: join(home, 'pics', '..', '..', 'x') }, /No file|not under/], [{ action: 'upload', path: join(home, 'pics') }, /not a file/],
     [{ action: 'upload', path: join(home, 'nothing.png') }, /No file/]]) {
     const r = await browse(action);
