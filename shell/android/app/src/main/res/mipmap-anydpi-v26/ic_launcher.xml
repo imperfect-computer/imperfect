@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- His logo (5 Dec): the knot, pink into black on its grainy grey, in drawable-nodpi/ic_launcher_foreground.png (432 px,
-     full bleed grey so a mask crops only grey; the knot 202 wide, 70% of the visible middle 288, his padding, raised to its optical centre as brand/icon.png) on the same
-     grey in colors.xml; its white silhouette for themed icons. -->
+<!-- The knot (8 Dec, drawn in code: brand/knot-glow.svg), pink into black, in drawable-nodpi/ic_launcher_foreground.png
+     (432 px, full bleed grey so a mask crops only grey; the knot 202 wide, 70% of the visible middle 288, lifted to its
+     optical centre as in brand/icon.png) on the same grey in colors.xml; the flat knot in white for themed icons. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
   <background android:drawable="@color/icon_ground" />
   <foreground android:drawable="@drawable/ic_launcher_foreground" />
