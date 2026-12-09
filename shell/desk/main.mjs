@@ -1,7 +1,7 @@
 // imperfect's desk app: one window around the page and nothing more (piece.md, "the shells"). The page is all he
 // sees; this owns only what a page cannot do: finding the page, a real signed-in web view for the floating panel,
 // the mic, downloads, and links that leave for the system's browser.
-import { app, BrowserWindow, Menu, dialog, screen, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, WebContentsView, dialog, screen, session, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -156,13 +156,54 @@ app.on('web-contents-created', (_, contents) => {
     params.partition = WEB;
     if (params.src && params.src !== 'about:blank' && !web(params.src)) e.preventDefault();
   });
-  if (contents.getType() !== 'webview') return;
-  // Its popups and new windows load in the same web view; it goes only to http and https addresses.
-  contents.setWindowOpenHandler(({ url }) => { if (web(url)) contents.loadURL(url); return { action: 'deny' }; });
+  if (contents.getType() === 'webview') webOnly(contents);
+});
+
+// The web view goes only to http and https addresses, and is the only browser: nothing opens a window of its own. A
+// link that opens a new tab loads in the same view. A real popup (window.open with a size, as Google's sign-in opens
+// once FedCM is off) cannot: the page that opened it waits for it to answer through window.opener, and loaded in the
+// same view the opener is gone and Google's sign-in stops on a white page. So it shows over the web view, in the same
+// window and session, and goes when it closes itself (as Google's does once you have chosen), on Escape, or with the
+// web view. Popups it opens in turn load in it.
+function webOnly(contents) {
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    if (!web(url)) return { action: 'deny' };
+    const host = contents.hostWebContents;
+    if (disposition === 'new-window' && host) return { action: 'allow', createWindow: options => over(contents, host, options) };
+    contents.loadURL(url);
+    return { action: 'deny' };
+  });
   const only = (e, url) => { if (!web(url) && url !== 'about:blank') e.preventDefault(); };
   contents.on('will-navigate', only);
   contents.on('will-redirect', only);
-});
+}
+
+function over(guest, host, options) {
+  const win = BrowserWindow.fromWebContents(host), view = new WebContentsView(options), popup = view.webContents;
+  webOnly(popup);
+  win.contentView.addChildView(view);
+  // Where the web view is in the page, kept up while the popup is open: the panel moves and resizes with the page.
+  const place = () => host.executeJavaScript(`(() => { const all = [...document.querySelectorAll('webview')];
+    const v = all.find(v => v.getWebContentsId?.() === ${guest.id}) ?? all[0], r = v?.getBoundingClientRect();
+    return r && [r.x, r.y, r.width, r.height]; })()`).then(r => {
+    if (!r || popup.isDestroyed()) return;
+    const z = host.getZoomFactor(), [x, y, width, height] = r.map(n => Math.round(n * z));
+    view.setBounds({ x, y, width, height });
+  }, () => {});
+  place();
+  const timer = setInterval(place, 300);
+  let done = false;
+  const gone = () => {
+    if (done) return;
+    done = true; clearInterval(timer);
+    if (!win.isDestroyed()) win.contentView.removeChildView(view);
+    if (!popup.isDestroyed()) popup.close();
+  };
+  popup.once('destroyed', gone);
+  guest.once('destroyed', gone);
+  popup.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && i.key === 'Escape') { e.preventDefault(); gone(); } });
+  return popup;
+}
 
 // The usual keys, with no menu bar on Linux (a Mac keeps Electron's own menu, which has them).
 const zoom = (c, by) => c.setZoomLevel(by ? c.getZoomLevel() + by : 0);

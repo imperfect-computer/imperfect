@@ -221,15 +221,25 @@ try {
       console.log('user agent header:', h['user-agent']); console.log('sec-ch-ua:', h['sec-ch-ua']); console.log('in the page:', js);
       check(await g.executeJavaScript('typeof IdentityCredential') === 'undefined', 'FedCM is off in the web view (Google falls back to its popup)');
       check(h['user-agent'] === g.session.getUserAgent() && /Electron/.test(js), 'the web view keeps Electron\'s own user agent (Google refuses one posing as Chrome)');
-      // Popups stay inside.
+      // A new tab stays inside; a sized popup (Google's sign-in) shows over the web view, keeps its opener, and goes
+      // when it closes itself. Never a window of its own.
       const windows = BrowserWindow.getAllWindows().length;
       await g.loadURL(`${origin}/opener`);
       await g.executeJavaScript('document.getElementById("a").click()', true);
       await until('a target=_blank link to load in the web view', () => g.getURL() === `${origin}/landed`);
+      check(BrowserWindow.getAllWindows().length === windows && !external.length, 'a link with target=_blank loaded in the same web view, no window, nothing outside');
       await g.loadURL(`${origin}/opener`);
       await g.executeJavaScript('document.getElementById("b").click()', true);
-      await until('a sized popup to load in the web view', () => g.getURL() === `${origin}/landed?sized`);
-      check(BrowserWindow.getAllWindows().length === windows && !external.length, 'a link with target=_blank and a sized popup both loaded in the same web view, no window, nothing outside');
+      const popup = await until('a sized popup over the web view', () => webContents.getAllWebContents().find(c => c.getURL() === `${origin}/landed?sized`));
+      await settled(popup); await wait(800);
+      const shown = w.contentView.children.find(v => v.webContents === popup), at = shown?.getBounds();
+      check(BrowserWindow.getAllWindows().length === windows && g.getURL() === `${origin}/opener` && popup.session === g.session && !external.length,
+        'the sized popup opened in the same window, in the web view\'s session, no window of its own, nothing outside');
+      check(at?.width > 100 && at?.height > 100, `the popup covers the web view (${JSON.stringify(at)})`);
+      check(await popup.executeJavaScript('!!window.opener && typeof require === "undefined"'), 'the popup can answer its opener, with no node in it');
+      await popup.executeJavaScript('window.close()', true);
+      await until('the popup to go when it closes itself', () => popup.isDestroyed() && !w.contentView.children.length, 5000)
+        .then(() => check(true, 'the popup went when it closed itself'), () => check(false, `the popup went when it closed itself (destroyed ${popup.isDestroyed()}, views ${w.contentView.children.length})`));
       await g.executeJavaScript('location.href = "file:///etc/hostname"'); await wait(800);
       check(g.getURL().startsWith('http'), 'the web view refuses a file: address');
       // The page's own new windows and outside links leave for the system's browser.
