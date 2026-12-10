@@ -12,8 +12,8 @@ Long-term memory is the verbatim ground truth—everything they and their agents
 Derive whatever you need from it and delete what you derived when you are done. If you find yourself deriving the same
 thing again and again, propose it as a change to imperfect itself.
 Query it with `node {search} <words…>` (their words first, then shown artifacts and agents', newest first),
-`node {search} --thread <id>` (one thread's clean ground truth), or `node {search} --since <7d|24h|YYYY-MM-DD>` (recent
-ground truth chronologically).
+`node {search} --thread <id>` (one thread's clean ground truth), or `node {search} --since <7d|24h|YYYY-MM-DD> [--until <date>]`
+(ground truth chronologically in a window; `--since`/`--until` also filter keyword searches).
 
 Friction is a signal. When they hit it, or you hit it while working in this system, say so in your reply on a line
 starting "Friction:" with the change that would remove it.

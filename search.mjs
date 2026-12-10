@@ -1,16 +1,40 @@
 // Long-term memory is the record: ground truth (the person's prompts, agents'
 // replies, shown artifacts, and questions/answers) across every thread in
 // threads/ and imported history in record/. Secrets are masked on output.
-//   node search.mjs <words…>                find across ground truth (person's words first, newest first)
-//   node search.mjs --thread <id>           read one thread's ground truth without tool noise
-//   node search.mjs --since <7d|24h|date>   read recent ground truth chronologically across all threads
+//   node search.mjs <words…>                              find across ground truth (person's words first, newest first)
+//   node search.mjs --thread <id>                         read one thread's ground truth without tool noise
+//   node search.mjs --since <when> [--until <when>]       read ground truth chronologically (24h, 7d, 2w, YYYY-MM-DD)
+//   node search.mjs --since <when> --until <when> <words…>  keyword search restricted to a time window
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { recordDir, root, threadsDir } from './home.mjs';
 
 const args = process.argv.slice(2);
-const usage = () => { console.error('usage: node search.mjs <words…> | --thread <id> | --since <7d|24h|YYYY-MM-DD>'); process.exit(2); };
+const usageText = 'usage: node search.mjs [--since <when>] [--until <when>] [<words…>] | --thread <id>\n  <when>: 24h, 7d, 2w, or YYYY-MM-DD';
+const usage = (code = 2) => { (code ? console.error : console.log)(usageText); process.exit(code); };
 if (!args.length) usage();
+if (args[0] === '--help' || args[0] === '-h') usage(0);
+
+function parseTime(raw, endOfDay = false) {
+  if (!raw) return NaN;
+  const rel = /^(\d+)([hdw])$/i.exec(raw);
+  if (rel) return Date.now() - Number(rel[1]) * { h: 36e5, d: 864e5, w: 7 * 864e5 }[rel[2].toLowerCase()];
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (day) return new Date(+day[1], +day[2] - 1, +day[3], ...(endOfDay ? [23, 59, 59, 999] : [0, 0, 0, 0])).getTime();
+  return Date.parse(raw);
+}
+
+let threadRef = null, minT = -Infinity, maxT = Infinity;
+const terms = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--help' || args[i] === '-h') usage(0);
+  else if (args[i] === '--thread') threadRef = args[++i]?.replace(/\/$/, '') || usage();
+  else if (args[i] === '--since') { minT = parseTime(args[++i], false); if (!Number.isFinite(minT)) usage(); }
+  else if (args[i] === '--until') { maxT = parseTime(args[++i], true); if (!Number.isFinite(maxT)) usage(); }
+  else terms.push(args[i]);
+}
+const hasWindow = minT !== -Infinity || maxT !== Infinity;
+const inWindow = e => !hasWindow || (e.t >= minT && e.t <= maxT);
 
 // Secrets never leave the record: masked by key shapes, URL credentials, bearer
 // tokens, passwords said in words, and long runs after key/token/secret/password.
@@ -51,9 +75,9 @@ function readEvents(file) {
   try { return readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return null; }
 }
 
-function printGroundTruth(events, minT = 0) {
+function printGroundTruth(events) {
   for (const e of events) {
-    if (e.t && e.t < minT) continue;
+    if (!inWindow(e)) continue;
     const item = entryOf(e);
     if (!item) continue;
     console.log(`${stamp(e.t)}  ${item.who}:`);
@@ -62,24 +86,19 @@ function printGroundTruth(events, minT = 0) {
 }
 
 // Mode 1: read one thread's ground truth cleanly.
-if (args[0] === '--thread') {
-  const ref = args[1]?.replace(/\/$/, '');
-  if (!ref) usage();
-  const candidates = ref.includes('/') ? [join(root, ref, 'log.jsonl')] : [join(threadsDir, ref, 'log.jsonl'), join(recordDir, ref, 'log.jsonl')];
+if (threadRef) {
+  const candidates = threadRef.includes('/') ? [join(root, threadRef, 'log.jsonl')] : [join(threadsDir, threadRef, 'log.jsonl'), join(recordDir, threadRef, 'log.jsonl')];
   const file = candidates.find(f => existsSync(f));
   const events = file && readEvents(file);
-  if (!events) { console.error(`no thread ${ref}`); process.exit(1); }
+  if (!events) { console.error(`no thread ${threadRef}`); process.exit(1); }
   console.log(`=== ${relative(root, join(file, '..'))} ===`);
   printGroundTruth(events);
   process.exit(0);
 }
 
-// Mode 2: read recent ground truth chronologically across all threads.
-if (args[0] === '--since') {
-  const raw = args[1] ?? '';
-  const rel = /^(\d+)([hdw])$/i.exec(raw);
-  const cutoff = rel ? Date.now() - Number(rel[1]) * { h: 36e5, d: 864e5, w: 7 * 864e5 }[rel[2].toLowerCase()] : Date.parse(raw);
-  if (!Number.isFinite(cutoff)) usage();
+// Mode 2: read ground truth chronologically across all threads in a time window.
+if (!terms.length) {
+  if (!hasWindow) usage();
   const threads = [];
   for (const dir of [threadsDir, recordDir]) {
     let names = [];
@@ -87,14 +106,14 @@ if (args[0] === '--since') {
     for (const name of names) {
       const events = readEvents(join(dir, name, 'log.jsonl'));
       if (!events) continue;
-      const recent = events.filter(e => e.t >= cutoff && entryOf(e));
-      if (recent.length) threads.push({ where: relative(root, join(dir, name)), t: recent[0].t, events: recent });
+      const matched = events.filter(e => inWindow(e) && entryOf(e));
+      if (matched.length) threads.push({ where: relative(root, join(dir, name)), t: matched[0].t, events: matched });
     }
   }
   threads.sort((a, b) => a.t - b.t);
   for (const th of threads) {
     console.log(`=== ${th.where} ===`);
-    printGroundTruth(th.events, cutoff);
+    printGroundTruth(th.events);
   }
   process.exit(0);
 }
@@ -102,9 +121,9 @@ if (args[0] === '--since') {
 // Mode 3: keyword search across all ground truth (person's words first, newest first).
 const escape = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Each word matches at the start of a word: "pear" finds "pears", not "appeared".
-const words = args.map(w => new RegExp(`(?<![\\p{L}\\p{N}])${escape(w)}`, 'iu'));
+const words = terms.map(w => new RegExp(`(?<![\\p{L}\\p{N}])${escape(w)}`, 'iu'));
 // A log without every word anywhere in it (as JSON writes it) is not parsed.
-const anywhere = args.map(w => new RegExp(escape(JSON.stringify(w).slice(1, -1)), 'iu'));
+const anywhere = terms.map(w => new RegExp(escape(JSON.stringify(w).slice(1, -1)), 'iu'));
 const LIMIT = 20;
 
 const hits = [];
@@ -118,6 +137,7 @@ for (const dir of [threadsDir, recordDir]) {
     try { events = raw.split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { continue; }
     const where = relative(root, join(dir, name));
     events.forEach((e, i) => {
+      if (!inWindow(e)) return;
       const item = entryOf(e);
       if (!item || !words.every(w => w.test(item.text))) return;
       // A prompt's reply is the last message of its turn (plus any shown artifacts); an agent message's is the next prompt.

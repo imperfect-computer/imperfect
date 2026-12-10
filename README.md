@@ -57,7 +57,7 @@ Every agent gets `search.mjs` to read it directly (and can inspect the files the
 
     node ~/imperfect/search.mjs <words…>          # your words first, then shown artifacts and agents', newest first
     node ~/imperfect/search.mjs --thread <id>     # one thread's clean ground truth
-    node ~/imperfect/search.mjs --since 7d        # recent ground truth chronologically (24h, 7d, or YYYY-MM-DD)
+    node ~/imperfect/search.mjs --since 7d        # chronological ground truth (24h, 7d, 2w, or YYYY-MM-DD; optional --until)
 
 ## How it is laid out
 
@@ -66,7 +66,7 @@ Every agent gets `search.mjs` to read it directly (and can inspect the files the
     harness/         one adapter per harness, one contract (Grok Build and Antigravity share acp.mjs)
     tools/mcp.mjs    the four kernel tools every agent gets: show, ask, notify, browser
     outside.mjs      imperfect as an MCP server (/mcp), for agents elsewhere
-    search.mjs       ground-truth memory: keyword search, --thread <id>, --since <7d|date>
+    search.mjs       ground-truth memory: keyword search, --thread <id>, --since/--until <7d|date>
     prompt.md        what every agent is told
     page/            the web UI, plain ES modules, no build step (browse.js handles the agent's browser)
     voice/           optional local speech to text (Parakeet via sherpa-onnx)

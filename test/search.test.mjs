@@ -58,3 +58,17 @@ test('search --since: streams only recent ground truth chronologically', () => {
   const wider = run('--since', '30d');
   assert.ok(wider.indexOf('=== record/r1 ===') < wider.indexOf('=== threads/t1 ==='), 'chronological order');
 });
+
+test('search --until and --help: bounds a past time window and prints usage', () => {
+  const past = run('--since', '30d', '--until', '5d');
+  assert.match(past, /=== record\/r1 ===/);
+  assert.doesNotMatch(past, /threads\/t1/);
+  const r1Day = new Date(now - 10 * day).toLocaleString('sv').slice(0, 10);
+  const inclusive = run('--since', r1Day, '--until', r1Day);
+  assert.match(inclusive, /Earlier note about posters/);
+  const filtered = run('--since', '30d', '--until', '5d', 'poster');
+  assert.match(filtered, /record\/r1\s+person:/);
+  assert.doesNotMatch(filtered, /threads\/t1/);
+  assert.match(run('--help'), /^usage: node search\.mjs/);
+  assert.match(run('-h'), /^usage: node search\.mjs/);
+});
