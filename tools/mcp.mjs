@@ -33,7 +33,7 @@ const TOOLS = [
       key: { type: 'string', description: 'key: Enter, Escape, Tab, ArrowDown, PageDown…' }, dy: { type: 'number', description: 'scroll: pixels down, negative for up (default most of a screen)' } } } },
 ];
 
-// The browser goes to the server, which hands it to his window (piece.md, "the agent's browser").
+// The browser goes to the server, which hands it to the person's window.
 async function browser(args) {
   try {
     const secret = readFileSync(join(root, 'secret'), 'utf8').trim();

@@ -1,5 +1,5 @@
-// imperfect's desk app: one window around the page and nothing more (piece.md, "the shells"). The page is all he
-// sees; this owns only what a page cannot do: finding the page, a real signed-in web view for the floating panel,
+// imperfect's desk app: one window around the page and nothing more. The page is all you
+// see; this owns only what a page cannot do: finding the page, a real signed-in web view for the floating panel,
 // the mic, downloads, and links that leave for the system's browser.
 import { app, BrowserWindow, Menu, WebContentsView, dialog, screen, session, shell } from 'electron';
 import { execFile } from 'node:child_process';

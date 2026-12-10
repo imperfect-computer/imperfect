@@ -1,0 +1,59 @@
+// Ground-truth memory search: words across prompts, replies, shown artifacts and
+// decisions; --thread for one thread without tool noise; --since for recent history.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const home = mkdtempSync(join(tmpdir(), 'imperfect-search-'));
+const code = new URL('..', import.meta.url).pathname;
+const run = (...args) => execFileSync(process.execPath, [join(code, 'search.mjs'), ...args], { env: { ...process.env, IMPERFECT_HOME: home }, encoding: 'utf8' });
+
+const now = Date.now(), day = 864e5;
+mkdirSync(join(home, 'threads', 't1'), { recursive: true });
+mkdirSync(join(home, 'record', 'r1'), { recursive: true });
+writeFileSync(join(home, 'threads', 't1', 'log.jsonl'), [
+  { seq: 1, t: now - 2 * 36e5, type: 'prompt', blocks: [{ type: 'text', text: 'Make a sunset poster with sk_live_1234567890abcdef1234' }] },
+  { seq: 2, t: now - 2 * 36e5 + 10, type: 'thinking', text: 'secret internal thought' },
+  { seq: 3, t: now - 2 * 36e5 + 20, type: 'tool.started', id: 'c1', name: 'Bash', title: 'render' },
+  { seq: 4, t: now - 2 * 36e5 + 30, type: 'shown', path: '/work/sunset-poster.png', title: 'Sunset Poster v2', kind: 'image' },
+  { seq: 5, t: now - 2 * 36e5 + 40, type: 'question.asked', id: 'q1', questions: [{ question: 'Matte or gloss finish?' }] },
+  { seq: 6, t: now - 2 * 36e5 + 50, type: 'answered', id: 'q1', answer: 'Matte finish' },
+  { seq: 7, t: now - 2 * 36e5 + 60, type: 'message', role: 'assistant', text: 'Here is the poster.' },
+  { seq: 8, t: now - 2 * 36e5 + 70, type: 'turn.ended', reason: 'done' },
+].map(e => JSON.stringify(e)).join('\n') + '\n');
+writeFileSync(join(home, 'record', 'r1', 'log.jsonl'), [
+  { seq: 1, t: now - 10 * day, type: 'prompt', blocks: [{ type: 'text', text: 'Earlier note about posters' }] },
+  { seq: 2, t: now - 10 * day + 10, type: 'message', role: 'assistant', text: 'Saved that poster note.' },
+].map(e => JSON.stringify(e)).join('\n') + '\n');
+
+test('search: matches prompts, shown artifacts and decisions; masks secrets; attaches shown to turns', () => {
+  const poster = run('sunset', 'poster');
+  assert.match(poster, /threads\/t1\s+person:/);
+  assert.match(poster, /\[redacted\]/);
+  assert.doesNotMatch(poster, /sk_live_/);
+  assert.match(poster, /\[shown\] Sunset Poster v2 — \/work\/sunset-poster\.png/);
+  assert.match(poster, /→ Here is the poster\./);
+  assert.match(run('v2'), /threads\/t1\s+shown:/);
+  assert.match(run('gloss'), /threads\/t1\s+asked:/);
+  assert.match(run('matte'), /threads\/t1\s+answer:/);
+});
+
+test('search --thread: prints clean ground truth without thinking or tool steps', () => {
+  const out = run('--thread', 't1');
+  assert.match(out, /^=== threads\/t1 ===/m);
+  assert.match(out, /Sunset Poster v2/);
+  assert.match(out, /Matte finish/);
+  assert.match(out, /\[redacted\]/);
+  assert.doesNotMatch(out, /secret internal thought|Bash|render/);
+});
+
+test('search --since: streams only recent ground truth chronologically', () => {
+  const recent = run('--since', '2d');
+  assert.match(recent, /=== threads\/t1 ===/);
+  assert.doesNotMatch(recent, /record\/r1/);
+  const wider = run('--since', '30d');
+  assert.ok(wider.indexOf('=== record/r1 ===') < wider.indexOf('=== threads/t1 ==='), 'chronological order');
+});

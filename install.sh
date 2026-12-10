@@ -68,8 +68,8 @@ fi
 cd "$dir"
 npm install --no-audit --no-fund --no-update-notifier --loglevel=error
 
-# Start at login. Harnesses are found on this PATH (Claude Code, Codex and Grok Build install into these places).
-path="$nodebin:$HOME/.local/bin:$HOME/.local/share/mise/shims:$HOME/.npm-global/bin:$(npm prefix -g)/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Start at login. Harnesses are found on this PATH (Claude Code, Codex, Grok Build and Antigravity install here).
+path="$nodebin:$HOME/.local/bin:$HOME/.grok/bin:$HOME/.claude/local/bin:$HOME/.local/share/mise/shims:$HOME/.npm-global/bin:$(npm prefix -g)/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 started=
 if [ $os = mac ]; then
   plist="$HOME/Library/LaunchAgents/computer.imperfect.plist"
@@ -136,11 +136,11 @@ say "Open:  http://127.0.0.1:$port/#$(cat "$data/secret")"
 say "(Anyone with that link can use imperfect: keep it to yourself.)"
 if [ -z "$found" ]; then
   say ""
-  say "No harness found yet. Install at least one, then run this again (sign in there, or later in Settings):"
-  say "  Claude Code:  npm install -g @anthropic-ai/claude-code   then  claude"
-  say "  Codex:        npm install -g @openai/codex   then  codex login"
-  say "  Grok Build:   curl -fsSL https://x.ai/cli/unified/install.sh | bash   then  grok login"
-  say "  Antigravity:  curl -fsSL https://antigravity.google/cli/install.sh | bash   then  agy acp --login"
+  say "No harness found yet. Open the link above, or install one in a terminal (it will appear on the sign-in screen automatically):"
+  say "  Claude Code:  curl -fsSL https://claude.ai/install.sh | bash"
+  say "  Codex:        npm install -g @openai/codex"
+  say "  Grok Build:   curl -fsSL https://x.ai/cli/unified/install.sh | bash"
+  say "  Antigravity:  curl -fsSL https://antigravity.google/cli/install.sh | bash"
 else
   say "Harnesses found:$found"
 fi
