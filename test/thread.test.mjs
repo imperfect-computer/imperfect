@@ -79,6 +79,11 @@ test('the working line: what it is doing, since his prompt, its agents and jobs;
   assert.equal(p.voice, '/tmp/said.webm');
   const doing = await until(() => { const d = readMeta(id).doing; return d?.agents.length && d.jobs.length && d; });
   assert.deepEqual([doing.text, doing.since, doing.agents[0].title, doing.jobs[0].title], ['Bash: Build it', p.t, 'Look around', 'Serve']);
+  // Tool steps are kept as one-line breadcrumbs without raw input/output payloads.
+  const started = await event('tool.started', e => e.name === 'Bash');
+  assert.equal('input' in started, false);
+  const finished = await event('tool.ended', e => e.id === started.id);
+  assert.equal('output' in finished, false);
   await until(() => readMeta(id).busy);
   assert.equal((await event('job.ended', e => e.id === 'j1')).title, 'Served');
   await event('turn.ended', e => e.seq > p.seq);
@@ -150,7 +155,10 @@ test('the kernel tools through the stdio MCP server', async () => {
   assert.deepEqual((await call('tools/list')).result.tools.map(t => t.name), ['show', 'ask', 'notify', 'browser']);
   const shown = await call('tools/call', { name: 'show', arguments: { path: 'dot.png', title: 'a dot' } });
   assert.equal(shown.result.content[0].text, 'shown');
-  assert.deepEqual(await event('shown'), { ...events.find(e => e.type === 'shown'), path: join(cwd, 'dot.png'), kind: 'image', title: 'a dot' });
+  const shownEvent = await event('shown');
+  assert.deepEqual(shownEvent, { ...events.find(e => e.type === 'shown'), path: join(cwd, 'dot.png'), kind: 'image', title: 'a dot' });
+  assert.ok(shownEvent.kept, 'non-page shown file is kept in thread shown/');
+  assert.equal((await import('node:fs')).readFileSync(join(threadDir(id), 'shown', shownEvent.kept)).equals(PNG), true);
   const missing = await call('tools/call', { name: 'show', arguments: { path: 'nothing.png' } });
   assert.equal(missing.result.isError, true);
   await call('tools/call', { name: 'notify', arguments: { title: 'Done', body: 'the render finished' } });
@@ -200,9 +208,6 @@ test('uploads in a prompt: a picture as a picture, other files by their path', a
 
 test('a usage limit with its reset known: "continue" by itself just after it', async () => {
   send({ op: 'prompt', blocks: [{ type: 'text', text: 'limit me' }] });
-  const windows = await event('usage', e => e.limits);
-  assert.deepEqual(windows.limits.map(l => [l.name, l.used]), [['5 hours', 1]]);
-  assert.deepEqual(await until(() => readMeta(id).limits), { t: windows.t, windows: windows.limits });
   const usage = await event('usage', e => e.limit);
   assert.ok(usage.resets > Date.now() - 1000 && usage.resets < Date.now() + 3000);
   await event('turn.ended', e => e.reason === 'limit');

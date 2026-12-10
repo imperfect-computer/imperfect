@@ -257,8 +257,9 @@ a { color: var(--accent-mark); }
 .harness .from { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; color: var(--ink); font-weight: 500; }
 .harness .hint, .harness .needs { margin: 4px 0; font-size: 13px; }
 .window .line { min-height: 28px; font-size: 13.5px; }
-.meter { display: block; height: 3px; margin-bottom: 8px; border-radius: var(--r-pill); background: var(--fill-2); overflow: hidden; }
-.meter > span { display: block; height: 100%; background: currentColor; }
+.meter { position: relative; display: block; height: 3px; margin-bottom: 8px; border-radius: var(--r-pill); background: var(--fill-2); overflow: visible; }
+.meter > span { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+.meter > .pace { position: absolute; top: -3px; width: 1.5px; height: 9px; margin-left: -0.75px; background: var(--ink); opacity: 0.55; }
 #tray { display: flex; gap: 12px; overflow-x: auto; padding-top: 12px; }
 .tray-item { position: relative; flex: none; }
 .tray-item img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: var(--c-s); }

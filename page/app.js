@@ -5,6 +5,7 @@
 import { h, ago, clock, span, turnsOf, drawTurn, mine, askCard, shown, blockerCard } from './thread.js';
 import { mark, harnessName } from './marks.js';
 import { canRecord, startRecording, stopRecording, recording, readying } from './voice.js';
+import { makeBrowser } from './browse.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -21,7 +22,7 @@ document.cookie = `imperfect=${secret}; SameSite=Strict; path=/`; // <img> and <
 const auth = { authorization: `Bearer ${secret}` };
 
 const state = { threads: [], voice: null, online: false, view: null, showAway: false, stuck: true, gaps: 0, dashTop: 0 };
-const folds = new Set(), keep = new Map(), nodes = new Map(), waitingCards = new Map(), answering = new Map();
+const keep = new Map(), nodes = new Map(), waitingCards = new Map(), answering = new Map();
 const seen = store.get('seen', {});
 // What he sent that the log has not yet said; kept across reloads. Its bytes not yet on the PC (a recording, a file)
 // wait in this device's IndexedDB until the log confirms the message, so closing the app, a reload or a crash
@@ -148,26 +149,37 @@ function row(t, line, end) {
   el.onkeydown = e => { if (e.key === 'Enter') openThread(t.id); };
   return el;
 }
-// An idle row swiped left to right, past a third of its width, is put away; short of that it springs back.
+// An idle row swiped (or, on the desk, dragged with the mouse) left to right, past a third of its width, is put
+// away; short of that it springs back.
 function swipeAway(el, t) {
   let x0 = null, y0 = 0, dx = 0, sideways = false;
-  el.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; sideways = false; el.style.transition = 'none'; }, { passive: true });
-  el.addEventListener('touchmove', e => {
+  const start = (x, y) => { x0 = x; y0 = y; dx = 0; sideways = false; el.style.transition = 'none'; };
+  const move = (x, y, e) => {
     if (x0 == null) return;
-    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    const mx = x - x0, my = y - y0;
     if (!sideways && Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { x0 = null; return; } // a scroll, not a swipe
     if (mx > 10) sideways = true;
     if (!sideways) return;
     e.preventDefault();
     dx = Math.max(0, mx); el.style.transform = `translateX(${dx}px)`; el.style.opacity = String(1 - Math.min(0.6, dx / el.offsetWidth));
-  }, { passive: false });
-  el.addEventListener('touchend', () => {
+  };
+  const end = () => {
     if (x0 == null) return; x0 = null;
     el.style.transition = 'transform 0.18s ease-out, opacity 0.18s ease-out';
     if (sideways && dx > el.offsetWidth / 3) {
       el.style.transform = 'translateX(100%)'; el.style.opacity = '0';
       setTimeout(() => send({ op: 'set', thread: t.id, archived: true }) || flash('Offline: put it away once it is back.'), 180);
     } else { el.style.transform = ''; el.style.opacity = ''; }
+  };
+  el.addEventListener('touchstart', e => start(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+  el.addEventListener('touchmove', e => move(e.touches[0].clientX, e.touches[0].clientY, e), { passive: false });
+  el.addEventListener('touchend', end);
+  el.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    start(e.clientX, e.clientY);
+    const mm = e => move(e.clientX, e.clientY, e);
+    const mu = () => { removeEventListener('mousemove', mm); removeEventListener('mouseup', mu); end(); };
+    addEventListener('mousemove', mm); addEventListener('mouseup', mu);
   });
   // A swipe is not a tap.
   el.addEventListener('click', e => { if (sideways) { e.stopImmediatePropagation(); e.preventDefault(); sideways = false; } }, true);
@@ -263,7 +275,7 @@ function enter(entry, pop) {
   if (!pop) history.state?.fresh ? history.replaceState(entry, '') : history.pushState(entry, '');
   saveDraft();
   $('app').classList.remove('home');
-  nodes.clear(); keep.clear(); folds.clear();
+  nodes.clear(); keep.clear();
   $('turns').replaceChildren(); $('cut').replaceChildren();
 }
 function openThread(id, seq, pop) {
@@ -300,6 +312,7 @@ addEventListener('popstate', e => {
 $('back').onclick = () => goHome();
 // The plus: straight into a new thread, or first a small menu when more than one harness is here.
 $('new').onclick = () => {
+  if (Array.isArray(state.harnesses) && !state.harnesses.length) return welcome(true);
   const last = store.get('harness', 'claude'), list = [...(state.harnesses?.length ? state.harnesses : ['claude', 'codex'])].sort((a, b) => (b === last) - (a === last));
   if (list.length === 1) return openFresh(list[0]);
   $('menu').replaceChildren(...list.map(id => { const b = h('button'); b.append(mark(id), h('span', null, harnessName(id))); b.onclick = () => { closeMenu(); openFresh(id); }; return b; }));
@@ -361,7 +374,7 @@ function render({ bottom, held }) {
   const waiting = new Set((t?.asked ?? []).map(q => q.id));
   // A blocker, or the cut a restart left, is a card in place with Carry on.
   const blocked = t?.blocked ?? (t?.interrupted && !t.busy ? { kind: 'interrupted', seq: v.events.findLast(e => e.type === 'turn.ended' && e.reason === 'interrupted')?.seq } : null);
-  const ctx = { thread: v.id, harness: t?.harness, blocked, carry: () => carry(v.id), folds, keep, answered, waiting, respond, openPage: openItem, settle,
+  const ctx = { thread: v.id, harness: t?.harness, blocked, carry: () => carry(v.id), keep, answered, waiting, respond, openPage: openItem, settle,
     lightbox: (src, name) => openItem({ kind: 'image', src, title: name }) };
   const sig = [...waiting].join() + [...answering.keys()].join() + JSON.stringify(blocked);
   let prev = null;
@@ -808,229 +821,7 @@ $('web-reload').onclick = () => {
   web.el?.nav ? go(null, 0) : web.list[web.at] && go(web.list[web.at], 0);
 };
 
-// ---- the agent's browser (piece.md): an agent's request, carried out in this window's web view while he watches ----
-// The server hands a request to the kind of window the agent named, else to the shell window he pressed or typed in last.
-let usedAt = 0; for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { if (shell && Date.now() - usedAt > 3000 && send({ op: 'used' })) usedAt = Date.now(); }, true);
-const pause = ms => new Promise(r => setTimeout(r, ms));
-// The one script put into the web view: it reads the page and presses and types. Synchronous: Android's
-// evaluateJavascript cannot wait for a promise. What it numbered is remembered on the page's own window.
-function hand(a) {
-  const refs = window.__imperfectRefs ?? [], line = s => String(s ?? '').replace(/\s+/g, ' ').trim();
-  const now = () => `Now at ${document.title ? `"${line(document.title)}" ` : ''}${location.href}.`;
-  if (a.action === 'look') {
-    const PRESS = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[role=combobox],[role=searchbox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick]';
-    const out = [], list = [];
-    const walk = n => {
-      if (n.nodeType === 3) { const t = line(n.textContent); if (t) out.push(t); return; }
-      if (n.nodeType !== 1 || /^(script|style|noscript|template|head|svg)$/i.test(n.tagName)) return;
-      const css = getComputedStyle(n);
-      if (css.display === 'none' || n.hidden || n.getAttribute('aria-hidden') === 'true') return;
-      const block = !/^inline/.test(css.display);
-      if (block) out.push('\n');
-      if (/^H[1-6]$/.test(n.tagName)) out.push('#'.repeat(n.tagName[1])); // headings marked, as in markdown
-      const r = n.getBoundingClientRect();
-      if (n.matches(PRESS) && !n.disabled && css.visibility !== 'hidden' && r.width && r.height) {
-        list.push(n);
-        const field = /^(input|select|textarea)$/i.test(n.tagName) || n.isContentEditable;
-        const kind = n.getAttribute('role') || (n.tagName === 'INPUT' ? `${n.type} field` : n.tagName === 'A' ? 'link' : n.tagName.toLowerCase());
-        const name = line(n.getAttribute('aria-label') || (field ? n.labels?.[0]?.innerText || n.placeholder || n.name : n.innerText) || n.title || n.querySelector('img')?.alt || n.querySelector('[aria-label]')?.getAttribute('aria-label') || n.querySelector('svg title')?.textContent || n.value || (n.tagName === 'A' ? n.getAttribute('href') : ''));
-        const value = field && n.type !== 'password' ? line(n.tagName === 'SELECT' ? n.selectedOptions[0]?.text : n.value ?? n.innerText) : '';
-        out.push(`[${list.length}] ${kind} "${name.slice(0, 120)}"${value ? ` = "${value.slice(0, 200)}"` : ''}${n.checked ? ' (checked)' : ''}`);
-        if (field || n.tagName !== 'DIV' || !n.querySelector(PRESS)) return; // its text is its name
-      }
-      for (const c of n.shadowRoot ? n.shadowRoot.childNodes : []) walk(c);
-      for (const c of n.childNodes) walk(c);
-      if (block) out.push('\n');
-    };
-    walk(document.body ?? document.documentElement);
-    window.__imperfectRefs = list;
-    const text = out.join(' ').replace(/ *\n[\s]*/g, '\n').trim(), cut = text.length > 15000;
-    return { ok: `Address: ${location.href}\nTitle: ${line(document.title)}\n\n${cut ? text.slice(0, 15000) + '\n[The page goes on: cut here at 15,000 characters. Scroll and look again for more.]' : text}` };
-  }
-  if (a.action === 'scroll') {
-    const dy = Number(a.dy) || innerHeight * 0.8, y = scrollY;
-    scrollBy(0, dy);
-    let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
-    if (scrollY === y) while (e && !(e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement;
-    if (scrollY === y && e) e.scrollBy(0, dy);
-    return { ok: `Scrolled. ${now()} Look again to see what is in view.` };
-  }
-  const keyed = (el, key) => {
-    const down = new KeyboardEvent('keydown', { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, bubbles: true, cancelable: true });
-    el.dispatchEvent(down);
-    if (key === 'Enter') el.dispatchEvent(new KeyboardEvent('keypress', { key, code: key, keyCode: 13, bubbles: true, cancelable: true }));
-    el.dispatchEvent(new KeyboardEvent('keyup', { key, code: down.code, bubbles: true, cancelable: true }));
-    // A form submits on Enter unless the site took the key itself.
-    if (key === 'Enter' && !down.defaultPrevented && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
-  };
-  // upload: the files arrive first in pieces (put), as one call into Android's web view takes a string; then they are
-  // set on the file field the ref is, or holds, or is nearest to (a site often hides it behind a button), no picker.
-  if (a.action === 'put') { const p = a.fresh ? window.__imperfectPut = [] : window.__imperfectPut ?? []; p[a.i] = (p[a.i] ?? '') + a.data; return { ok: '' }; }
-  if (a.action === 'upload') {
-    const parts = window.__imperfectPut ?? [], at = refs[Number(a.ref) - 1], file = e => e?.matches?.('input[type=file]') ? e : null;
-    delete window.__imperfectPut;
-    if (a.ref != null && !at?.isConnected) return { error: `There is no ref ${a.ref} on this page now: look again.` };
-    if (a.files.some((f, i) => (parts[i] ?? '').length !== f.length)) return { error: 'The page changed while the files were being sent: try again.' };
-    const dt = new DataTransfer();
-    a.files.forEach((f, i) => dt.items.add(new File([Uint8Array.from(atob(parts[i] ?? ''), c => c.charCodeAt(0))], f.name, { type: f.type })));
-    const fill = el => { el.files = dt.files; for (const t of ['input', 'change']) el.dispatchEvent(new Event(t, { bubbles: true })); };
-    let input = file(at) ?? file(at?.control);
-    if (!input && at) { // a button: press it, and the file field the page opens (now or within 8 s) gets the files, no picker
-      const take = e => { if (!e.target?.matches?.('input[type=file]')) return; e.preventDefault(); e.stopImmediatePropagation(); input = e.target; stop(); fill(input); };
-      const P = HTMLInputElement.prototype, click = P.click; // a field never put in the page fires no event: catch its click() too
-      const stop = () => { removeEventListener('click', take, true); document.removeEventListener('click', take, true); P.click = click; };
-      P.click = function () { if (this.type !== 'file' || this.isConnected) return click.call(this); input = this; stop(); fill(this); };
-      addEventListener('click', take, true); document.addEventListener('click', take, true); setTimeout(stop, 8000);
-      at.click();
-      return { ok: `Pressed it; ${input ? 'the page opened its file field and it got' : 'the next file field the page opens (within 8 s) gets'} ${a.files.map(f => f.name).join(', ')}. ${now()}` };
-    }
-    for (let n = at?.parentElement ?? document.documentElement; !input && n; n = n.parentElement) input = n.querySelector('input[type=file]');
-    if (!input) return { error: 'There is no file field on this page.' };
-    fill(input);
-    const names = a.files.map(f => f.name).join(', ');
-    return { ok: `Put ${names} into the file field${a.files.length > 1 && !input.multiple ? ' (it takes one file: the page may use only the first)' : ''}. ${now()}` };
-  }
-  // Trusted typing (the shell types, as a person would): the field focused with what it holds selected, so the
-  // text replaces it; between characters into one-character code fields, the next field when the page has not moved on
-  // by itself; then what the field holds.
-  const active = () => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e; };
-  const pick = e => { e.focus(); if (e.isContentEditable) document.execCommand('selectAll'); else try { e.select?.(); } catch {} };
-  if (a.action === 'advance') {
-    const e = active();
-    if (!e || !(e.maxLength > 0) || String(e.value ?? '').length < e.maxLength) return { ok: '' };
-    const all = [...document.querySelectorAll('input:not([type=hidden]):not([disabled])')], next = all[all.indexOf(e) + 1];
-    if (next) pick(next);
-    return { ok: '' };
-  }
-  if (a.action === 'typed') {
-    const e = refs[Number(a.ref) - 1], v = e?.isContentEditable ? e.innerText : e?.value;
-    return { ok: String(v ?? ''), secret: e?.type === 'password' };
-  }
-  if (a.action === 'key') { keyed(document.activeElement ?? document.body, String(a.key || 'Enter')); return { ok: `Pressed ${a.key || 'Enter'}. ${now()}` }; }
-  const el = refs[Number(a.ref) - 1];
-  if (!el?.isConnected) return { error: `There is no ref ${a.ref} on this page now: look again.` };
-  el.scrollIntoView({ block: 'center', inline: 'center' });
-  if (a.action === 'frame') { // where it is now, in fractions of what is in view, for see
-    const r = el.getBoundingClientRect(), v = visualViewport;
-    return { ok: '', at: { x: (r.left - v.offsetLeft) / v.width, y: (r.top - v.offsetTop) / v.height, w: r.width / v.width, h: r.height / v.height } };
-  }
-  if (a.action === 'click') {
-    const r = el.getBoundingClientRect(), at = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-    for (const t of ['pointerdown', 'mousedown']) el.dispatchEvent(new (t[0] === 'p' ? PointerEvent : MouseEvent)(t, at));
-    el.focus?.();
-    for (const t of ['pointerup', 'mouseup']) el.dispatchEvent(new (t[0] === 'p' ? PointerEvent : MouseEvent)(t, at));
-    el.click();
-    return { ok: `Clicked [${a.ref}]. ${now()}` };
-  }
-  if (a.action === 'focus') {
-    if (el.tagName === 'SELECT') return { ok: 'select' };
-    pick(el);
-    return { ok: 'field', max: el.maxLength > 0 ? el.maxLength : 0 };
-  }
-  if (a.action === 'type') {
-    const text = String(a.text ?? '');
-    el.focus();
-    if (el.tagName === 'SELECT') { const o = [...el.options].find(o => o.text.trim() === text || o.value === text); if (!o) return { error: `[${a.ref}] has no option "${text}".` }; el.value = o.value; }
-    else if (el.isContentEditable) { document.execCommand('selectAll'); document.execCommand('insertText', false, text); }
-    // Else the value's own setter, so frameworks that track it (React) notice the change.
-    else { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set?.call(el, text); el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })); }
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    if (a.submit) keyed(el, 'Enter');
-    return { ok: `Typed into [${a.ref}]${a.submit ? ' and pressed Enter' : ''}. ${now()}` };
-  }
-  return { error: `No action ${a.action}.` };
-}
-// Into the web view: Electron's <webview> runs it itself; the Android shell answers through imperfectViewResult.
-const evals = new Map(); globalThis.imperfectViewResult = (id, json) => { evals.get(id)?.(json); evals.delete(id); };
-// A page that stops answering (a hung script, a dialog) is reloaded rather than waited on, so the next look works.
-async function inView(a) {
-  const js = `(${hand})(${JSON.stringify(a)})`, id = String(Math.random()).slice(2);
-  const answer = shell.kind === 'electron'
-    ? web.el.executeJavaScript(js, true) // as his own gesture: Chromium skips history entries left without one
-    : new Promise(r => { evals.set(id, r); shell.viewEval(id, js); }).then(json => JSON.parse(json || 'null'));
-  const r = await Promise.race([answer, pause(15000)]);
-  if (r) return r;
-  evals.delete(id); $('web-reload').click();
-  return { error: 'The page stopped answering, so it was reloaded: look again.' };
-}
-// Typing the way a person does: the shell sends real input (Electron's insertText and key events; Android's key events
-// or its keyboard's input connection), which pages built on frameworks believe, where a script's own events are
-// ignored. A shell without it (an older phone app) gets the value set by script.
-const trusted = () => shell.kind === 'electron' || Boolean(shell.viewType);
-async function shellType(text) {
-  if (shell.kind !== 'electron') return shell.viewType(text);
-  const was = document.activeElement; web.el.focus(); await web.el.insertText(text); was?.focus?.();
-}
-const EKEYS = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space' };
-async function shellKey(key) {
-  if (shell.kind !== 'electron') return shell.viewKey(key);
-  const was = document.activeElement, code = EKEYS[key] ?? key, char = key === 'Enter' ? '\r' : key.length === 1 ? key : null;
-  web.el.focus();
-  web.el.sendInputEvent({ type: 'keyDown', keyCode: code });
-  if (char) web.el.sendInputEvent({ type: 'char', keyCode: char });
-  web.el.sendInputEvent({ type: 'keyUp', keyCode: code });
-  await pause(50); was?.focus?.();
-}
-async function typeTrusted(a) {
-  const f = await inView({ action: 'focus', ref: a.ref });
-  if (f.error || f.ok === 'select') return inView(a);
-  const text = String(a.text ?? ''), each = f.max > 0 && f.max < text.length;
-  if (!text) await shellKey('Backspace');
-  for (const [i, part] of (each ? [...text] : [text]).entries()) {
-    if (each && i) await inView({ action: 'advance' });
-    await shellType(part); await pause(each ? 80 : 150);
-  }
-  const got = await inView({ action: 'typed', ref: a.ref });
-  // Not taken (a field that refuses key events, an old shell): the value set by script, as before.
-  if (!each && !got.secret && text && !String(got.ok ?? '')) return inView(a);
-  if (a.submit) await shellKey('Enter');
-  const holds = got.secret ? '' : ` It holds "${String(got.ok).slice(0, 200)}".`;
-  return { ok: `Typed into [${a.ref}]${each ? ` one character at a time across its ${text.length} fields` : ''}${a.submit ? ' and pressed Enter' : ''}.${holds} ${at()}` };
-}
-// see: what the web view shows, as a picture (PNG, at most 1200 pixels on its longer side), or the part of it that ref
-// is, scrolled into view. A minimized panel is seen at its full size.
-async function see(a) {
-  const f = a.ref == null ? null : await inView({ action: 'frame', ref: a.ref });
-  if (f?.error) return f;
-  if (f) await pause(300);
-  const what = `What the browser shows${f ? ` of [${a.ref}]` : ''}. ${at()}`;
-  if (shell.kind === 'electron') {
-    const all = await web.el.capturePage(), { width, height } = all.getSize(), c = { x: 0, y: 0, w: 1, h: 1, ...f?.at };
-    const x = Math.max(0, Math.round(c.x * width)), y = Math.max(0, Math.round(c.y * height));
-    const w = Math.max(1, Math.min(width - x, Math.round(c.w * width))), h = Math.max(1, Math.min(height - y, Math.round(c.h * height))), k = Math.min(1, 1200 / Math.max(w, h));
-    const part = all.crop({ x, y, width: w, height: h }).resize({ width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) });
-    return { ok: { text: what, image: part.toDataURL().split(',')[1] } };
-  }
-  if (!shell.viewShot) return { error: 'This phone app cannot see the page yet: it needs its update.' };
-  const id = String(Math.random()).slice(2);
-  const r = JSON.parse(await new Promise(done => { evals.set(id, done); shell.viewShot(id, JSON.stringify(f?.at ?? null)); }) || 'null');
-  return r?.image ? { ok: { text: what, image: r.image } } : { error: r?.error ?? 'The phone did not see the page.' };
-}
-// Loading has settled (or ten seconds passed).
-async function settled() { await pause(500); for (const end = Date.now() + 10000; Date.now() < end && (web.loading || !web.url || web.url === 'about:blank' || shell.kind === 'electron' && !web.el?.ready); ) await pause(150); await pause(300); }
-let agents = 0;
-const at = () => `Now at ${web.title ? `"${web.title}" ` : ''}${web.url}.`;
-async function browse({ id, op, ...a }) {
-  $('panel-agent').hidden = !++agents;
-  try {
-    if (a.action === 'open' && !String(a.url ?? '').trim()) throw new Error('open needs a url');
-    const src = a.action === 'open' ? address(String(a.url)) : undefined, moves = ['open', 'back', 'forward'].includes(a.action);
-    if (src) { web.loading = true; web.url = null; store.set('browser', src); } // until the view says it loaded something: it may not have begun yet
-    if ($('panel').hidden || !$('browser').classList.contains('in')) openBrowser(src); else if (src) go(src);
-    if (moves && a.action !== 'open') go(null, a.action === 'back' ? -1 : 1);
-    await (moves ? settled() : (async () => { for (let n = 0; n < 40 && shell.kind === 'electron' && !web.el?.ready; n++) await pause(250); })());
-    if (a.action === 'upload') { // the files go in a megabyte at a time; only their names and lengths with the upload itself
-      for (const [i, f] of (a.files ?? []).entries()) for (let o = 0; o < f.data.length || !o; o += 1e6) await inView({ action: 'put', i, fresh: !i && !o, data: f.data.slice(o, o + 1e6) });
-      a = { action: 'upload', ref: a.ref, files: (a.files ?? []).map(f => ({ name: f.name, type: f.type, length: f.data.length })) };
-    }
-    const r = moves && a.action !== 'open' ? { ok: `Went ${a.action}. ${at()}` } : a.action === 'see' ? await see(a) : a.action === 'type' && trusted() ? await typeTrusted(a)
-      : a.action === 'key' && trusted() ? (await shellKey(String(a.key || 'Enter')), { ok: `Pressed ${a.key || 'Enter'}. ${at()}` }) : await inView(moves ? { action: 'look' } : a);
-    if (r.error) throw new Error(r.error);
-    if (['click', 'type', 'key', 'upload'].includes(a.action)) { await settled(); r.ok = r.ok.replace(/Now at .*$/, `${at()} Look again before using refs.`); }
-    send({ op: 'browsed', id, result: r.ok });
-  } catch (e) { send({ op: 'browsed', id, error: e.message || String(e) }); }
-  finally { $('panel-agent').hidden = !--agents; }
-}
+const browse = makeBrowser({ $, shell, web, store, send, address, openBrowser, go });
 
 // ---- sheets, the menu, and the two settings: the thread's (its ⋯) and the window's (the dock) ----
 function scrim() { $('scrim').hidden = $('sheet').hidden && $('menu').hidden; place(); }
@@ -1052,7 +843,7 @@ addEventListener('keydown', e => {
   else if (!$('panel').hidden && !wide()) closePanel();
 });
 
-const EFFORTS = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['minimal', 'low', 'medium', 'high', 'xhigh'], grok: ['minimal', 'low', 'medium', 'high', 'xhigh'], antigravity: ['low', 'medium', 'high', 'xhigh', 'max'] };
+const EFFORTS = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['minimal', 'low', 'medium', 'high', 'xhigh'], grok: ['minimal', 'low', 'medium', 'high', 'xhigh'], antigravity: ['low', 'medium', 'high', 'xhigh'] };
 const MODELS = { claude: [['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']] };
 function field(label, control) { const l = h('label', 'field'); l.append(h('span', null, label), control); return l; }
 function choice(values, current, onpick) {
@@ -1071,8 +862,9 @@ $('more').onclick = () => {
   const started = v.events?.findLast?.(e => e.type === 'thread.started');
   const name = Object.assign(h('input'), { value: t.title ?? '', placeholder: 'Name this thread' });
   name.onchange = () => name.value.trim() && set({ title: name.value.trim() });
-  // A list where the harness's models are known; the one in use stays on it even when it is not one of ours.
-  const known = MODELS[t.harness], using = t.model ?? started?.model ?? '';
+  // A list where the harness reported its models (live, from ACP) or where they are known; the one in use stays on it.
+  const known = t.models ?? started?.models ?? state.threads.find(x => x.harness === t.harness && x.models?.length)?.models ?? MODELS[t.harness];
+  const using = t.model ?? started?.model ?? '';
   const model = known
     ? choice([...known, ...(using && !known.some(([v]) => v === using) ? [[using, using]] : [])], using, model => model && set({ model }))
     : Object.assign(h('input'), { value: t.model ?? '', placeholder: started?.model ?? 'default' });
@@ -1125,6 +917,7 @@ function windowSettings() {
 async function harnesses(box, list) {
   list ??= await fetch('/harnesses', { headers: auth }).then(r => r.ok ? r.json() : null, () => null);
   if (!box.isConnected) return;
+  if (list) state.harnesses = list.filter(x => x.installed).map(x => x.id);
   clearTimeout(box.again);
   if (list?.some(x => x.signin && !x.signin.error)) box.again = setTimeout(() => harnesses(box), 3000); // until it is done
   else if (box.watch) box.again = setTimeout(() => harnesses(box), 5000); // the first screen: one signed in from a terminal shows too
@@ -1147,7 +940,11 @@ function harnessRow(box, x) {
   const button = (label, op, cls = 'wide') => { const b = h('button', cls, label); b.onclick = () => { b.disabled = true; act(op); }; return b; };
   name.append(mark(x.id), h('span', null, NAME));
   row.append(name);
-  if (!x.installed) return row.append(h('p', 'hint', 'Not installed. To install it, in a terminal on this computer:'), pairOf(h('code', null, x.install))), row;
+  if (!x.installed) {
+    const copy = h('button', null, 'Copy');
+    copy.onclick = () => navigator.clipboard?.writeText(x.install).then(() => { copy.textContent = 'Copied'; }, () => flash('Copy it by hand.'));
+    return row.append(h('p', 'hint', 'Not installed. To install it, in a terminal on this computer:'), pairOf(h('code', null, x.install), copy)), row;
+  }
   if (x.signedIn != null) row.append(h('p', x.signedIn ? 'hint' : 'needs', x.signedIn ? `Signed in${x.plan ? ` · ${x.plan}` : ''}` : 'Not signed in'));
   if (x.note) row.append(h('p', 'hint', x.note));
   if (s && !s.error) {
@@ -1168,7 +965,7 @@ function harnessRow(box, x) {
     return row.append(button('Cancel', 'cancel', 'link')), row;
   }
   if (s?.error) row.append(h('p', 'needs', s.error));
-  if (x.signedIn === false || s?.error) row.append(button(s?.error ? 'Sign in again' : 'Sign in', 'start'));
+  if (x.signedIn !== true || s?.error) row.append(button(s?.error ? 'Sign in again' : 'Sign in', 'start'));
   if (x.signedIn) {
     const out = h('button', 'link', 'Sign out');
     // Twice, so a stray tap does nothing.
@@ -1199,21 +996,16 @@ async function welcome(asked) {
 $('settings').onclick = $('dash-settings').onclick = () => $('settings').classList.contains('on') ? closePanel() : windowSettings();
 
 // ---- usage: one ring in the dock, filled to the fullest window of any harness; its detail beside it ----
-// Every window any thread of a harness has reported, each at its newest report: one thread may know a window another
-// does not (a model's own week), so nothing is dropped and no list of windows is assumed. A window past its reset has
-// renewed and shows empty.
+// Each harness's windows as its newest report lists them, whichever thread heard it: the harness says which windows
+// the plan has, and no list of windows is assumed or kept. A window past its reset has renewed and shows empty.
 function limitsOf() {
   const by = new Map();
   for (const t of state.threads) {
     if (!by.has(t.harness)) by.set(t.harness, null);
-    const l = t.limits;
-    if (!l?.windows) continue;
-    const m = by.get(t.harness) ?? { t: 0, plan: null, windows: new Map() };
-    for (const w of l.windows) if (w?.name && !(m.windows.get(w.name)?.t >= l.t)) m.windows.set(w.name, { ...w, used: Number(w.used) || 0, t: l.t });
-    if (l.t >= m.t) { m.t = l.t; m.plan = l.plan ?? m.plan; }
-    by.set(t.harness, m);
+    const l = t.limits, m = by.get(t.harness);
+    if (l?.windows && !(m?.t >= l.t)) by.set(t.harness, { t: l.t, plan: l.plan ?? m?.plan ?? null, windows: l.windows.filter(w => w?.name).map(w => ({ ...w, used: Number(w.used) || 0 })) });
   }
-  for (const [k, m] of by) if (m) by.set(k, { t: m.t, plan: m.plan, windows: [...m.windows.values()].map(w => w.resets && w.resets < Date.now() ? { ...w, used: 0, resets: null } : w) });
+  for (const [k, m] of by) if (m) m.windows = m.windows.map(w => w.resets && w.resets < Date.now() ? { ...w, used: 0, resets: null } : w);
   return by;
 }
 function drawUsage() {
@@ -1224,6 +1016,12 @@ function drawUsage() {
     b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="${r}" opacity="0.4"/>${most ? `<circle cx="12" cy="12" r="${r}" stroke-linecap="round" stroke-dasharray="${(Math.min(1, most) * c).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 12 12)"/>` : ''}</svg>`;
   }
 }
+// A window's length from its plain name (the harnesses name them by length: "5 hours", "Week (Fable)", "3 days").
+// A name that says no length (Extra usage) has no pace.
+function spanOf(name) {
+  const n = String(name).replace(/\s*\(.*\)$/, ''), m = /^(\d+) (minute|hour|day)s?$/.exec(n);
+  return /^Week\b/.test(n) ? 7 * 864e5 : m ? m[1] * { minute: 6e4, hour: 36e5, day: 864e5 }[m[2]] : null;
+}
 const when = t => { const d = new Date(t); return d.toDateString() === new Date().toDateString() ? clock(t) : `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${clock(t)}`; };
 function usageDetail() {
   return [...limitsOf()].map(([harness, l]) => {
@@ -1233,10 +1031,17 @@ function usageDetail() {
     if (!l) block.append(h('p', 'hint', 'No numbers yet. They arrive when it works.'));
     for (const w of l?.windows ?? []) {
       const row = h('div', `window${w.used >= 0.8 ? ' high' : ''}`), bar = h('span', 'meter'), top = h('p', 'line');
-      top.append(h('span', 'what', w.name), h('span', 'since', `${Math.round(w.used * 100)}% used${w.resets ? ` · resets ${when(w.resets)}` : ''}`));
+      top.append(h('span', 'what', w.name), h('span', 'since', `${Math.round((1 - w.used) * 100)}% left${w.resets ? ` · resets ${when(w.resets)}` : ''}`));
       bar.append(h('span'));
-      bar.firstChild.style.width = `${Math.min(100, w.used * 100)}%`;
+      bar.firstChild.style.width = `${Math.max(0, 1 - w.used) * 100}%`;
       row.append(top, bar);
+      // Even pace: where the meter would stand if the window were used evenly from its start to its reset, as a tick.
+      const len = spanOf(w.name), gone = len && w.resets ? 1 - (w.resets - Date.now()) / len : null;
+      if (gone > 0.01 && gone <= 1) {
+        const tick = h('i', 'pace');
+        tick.style.left = `${(1 - gone) * 100}%`;
+        bar.append(tick);
+      }
       block.append(row);
     }
     const full = l?.windows.find(w => w.used >= 1 && w.resets);

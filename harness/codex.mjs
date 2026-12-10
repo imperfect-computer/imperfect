@@ -99,25 +99,19 @@ const FEATURES = Object.fromEntries([
 
 const joined = parts => (Array.isArray(parts) ? parts : []).filter(p => typeof p === 'string' && p).join('\n\n');
 
-// What an item is as a tool call: [name, title, input], or null. A command's
+// What an item is as a tool call: [name, title], or null. A command's
 // title is what was run, without the shell Codex wraps it in.
 const unwrap = command => /^\S*\bbash -lc '(.*)'$/s.exec(command ?? '')?.[1] ?? command;
 function toolOf(item) {
   switch (item.type) {
-    case 'commandExecution': return ['shell', unwrap(item.command), { command: item.command, cwd: item.cwd }];
-    case 'fileChange': return ['apply_patch', (item.changes ?? []).map(c => c.path).join(', '), { changes: item.changes }];
-    case 'mcpToolCall': return [`mcp__${item.server}__${item.tool}`, item.tool, item.arguments ?? {}];
-    case 'dynamicToolCall': return [item.tool, item.tool, item.arguments ?? {}];
-    case 'webSearch': return ['web_search', item.query, { query: item.query }];
-    case 'imageView': return ['view_image', item.path, { path: item.path }];
+    case 'commandExecution': return ['shell', unwrap(item.command)];
+    case 'fileChange': return ['apply_patch', (item.changes ?? []).map(c => c.path).join(', ')];
+    case 'mcpToolCall': return [`mcp__${item.server}__${item.tool}`, item.tool];
+    case 'dynamicToolCall': return [item.tool, item.tool];
+    case 'webSearch': return ['web_search', item.query];
+    case 'imageView': return ['view_image', item.path];
     default: return null;
   }
-}
-function toolOutput(item) {
-  if (item.type === 'commandExecution') return item.aggregatedOutput ?? '';
-  if (item.type === 'fileChange') return (item.changes ?? []).map(c => `${c.path}\n${c.diff ?? ''}`).join('\n');
-  if (item.type === 'mcpToolCall') return item.error?.message ?? (item.result?.content ?? []).filter(b => b?.type === 'text').map(b => b.text).join('\n');
-  return '';
 }
 const failed = item => ['failed', 'declined'].includes(item.status) || Boolean(item.error) || item.result?.isError === true || item.success === false;
 
@@ -128,7 +122,7 @@ export function codexEvents(msg, ctx) {
     case 'item/started': {
       if (item?.type === 'collabAgentToolCall') return [{ type: 'subagent.started', id: item.id, title: item.prompt ?? item.tool ?? '' }];
       const tool = item && toolOf(item);
-      return tool ? [{ type: 'tool.started', id: item.id, name: tool[0], title: tool[1] ?? tool[0], input: tool[2] }] : [];
+      return tool ? [{ type: 'tool.started', id: item.id, name: tool[0], title: tool[1] ?? tool[0] }] : [];
     }
     case 'item/completed': {
       if (item?.type === 'agentMessage') return item.text ? [{ type: 'message', role: 'assistant', text: item.text }] : [];
@@ -136,7 +130,7 @@ export function codexEvents(msg, ctx) {
       if (item?.type === 'contextCompaction') return [{ type: 'compaction' }];
       if (item?.type === 'collabAgentToolCall') return [{ type: 'subagent.ended', id: item.id, title: item.prompt ?? '', status: item.status }];
       if (!item || !toolOf(item)) return [];
-      return [{ type: 'tool.ended', id: item.id, status: failed(item) ? 'error' : 'ok', output: toolOutput(item) }];
+      return [{ type: 'tool.ended', id: item.id, status: failed(item) ? 'error' : 'ok' }];
     }
     case 'thread/tokenUsage/updated': ctx.usage = p.tokenUsage; return [];
     case 'account/rateLimits/updated': return codexLimits([p.rateLimits], ctx);

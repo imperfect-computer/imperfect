@@ -3,11 +3,11 @@
 // on. Run as `node thread.mjs <id>`, detached from whoever started it
 // (home.mjs ensureThread).
 import { randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, ftruncateSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, ftruncateSync, linkSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { alive, code, kindOf, root, logPath, mimeOf, readMeta, sockPath, validId, writeMeta } from './home.mjs';
+import { alive, code, kindOf, root, logPath, mimeOf, readMeta, sockPath, threadDir, validId, writeMeta } from './home.mjs';
 
 const id = process.argv[2];
 if (!validId(id)) { console.error('usage: node thread.mjs <id>'); process.exit(2); }
@@ -62,7 +62,11 @@ writeMeta(id, meta);
 // A log that ends mid-turn was cut off (the computer restarted, or the process died): say so.
 const cut = (() => { for (let i = lines.length - 1; i >= 0; i--) { const t = JSON.parse(lines[i]).type; if (t === 'turn.ended') return false; if (t === 'prompt') return true; } return false; })();
 
+// Tool steps are kept as breadcrumbs for the working line, never raw inputs or outputs.
+const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
 function emit(event) {
+  if (event.type === 'tool.started') { const { input, ...rest } = event; event = { ...rest, title: oneLine(rest.title) }; }
+  else if (event.type === 'tool.ended') { const { output, ...rest } = event; event = rest; }
   const line = { seq: ++seq, t: Date.now(), ...event };
   writeSync(fd, JSON.stringify(line) + '\n');
   for (const s of subs) s.write(JSON.stringify(line) + '\n');
@@ -77,17 +81,17 @@ function emit(event) {
 // A blocker that needs him: signed out, or a limit that will not lift by itself.
 const SIGNED_OUT = /not logged in|log ?in\b|sign(?:ed)? ?in|invalid api key|unauthori[sz]ed|\b401\b|authenticat|not using a Claude subscription/i;
 function summarize(e) {
-  if (e.type === 'thread.started') { meta.using = e.model ?? null; if (e.session) meta.session = e.session; }
+  if (e.type === 'thread.started') { meta.using = e.model ?? null; if (e.session) meta.session = e.session; if (e.models?.length) meta.models = e.models; }
   // His own message answers the agent's open questions in words (offers wait until answered or discarded).
   else if (e.type === 'prompt' && [null, 'page'].includes(e.from ?? null) && meta.asked.some(q => q.by === 'agent' && !q.offer)) { meta.asked = meta.asked.filter(q => q.by !== 'agent' || q.offer); return summarize(e) || true; }
   // A prompt (his, an agent's, a carry or a limit's "continue") takes the thread up again: whatever held it apart ends.
   else if (e.type === 'prompt' && (meta.blocked || meta.interrupted || meta.archived)) { meta.blocked = meta.interrupted = null; meta.archived = false; return summarize(e) || true; }
   else if (e.type === 'usage' && e.limit && !e.resets) meta.blocked = { seq: e.seq, kind: 'limit' };
-  // The harness's own windows; one it did not name this time stays until its reset passes.
+  // The harness's own windows, as its newest report lists them: nothing is kept that it no longer names.
   // The plan, when the harness names it, is kept until it names another.
   else if (e.type === 'usage' && e.limits) {
     const plan = e.plan ?? meta.limits?.plan;
-    meta.limits = { t: e.t, windows: [...e.limits, ...(meta.limits?.windows ?? []).filter(w => w.resets > e.t && !e.limits.some(l => l.name === w.name))], ...(plan ? { plan } : {}) };
+    meta.limits = { t: e.t, windows: e.limits, ...(plan ? { plan } : {}) };
   }
   else if (e.type === 'notify') meta.notified = { seq: e.seq, title: e.title, body: e.body, t: e.t };
   else if ((e.type === 'turn.ended' && e.reason === 'error' || e.type === 'notice' && e.level === 'error') && SIGNED_OUT.test(e.error ?? e.text ?? '')) meta.blocked = { seq: e.seq, kind: 'signin' };
@@ -178,13 +182,28 @@ function withFiles(blocks, files) {
   return out;
 }
 
+// Finalized non-page files are hardlinked (or copied across filesystems, e.g. /tmp, up to 100 MB) into the thread's
+// own shown/ folder, so moving, archiving or rebooting never breaks what was shown.
+function keepShown(path, kind) {
+  if (kind === 'page') return null;
+  try {
+    const dir = join(threadDir(id), 'shown');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const safe = basename(path).replace(/[^\w.+-]+/g, '_').slice(-120) || 'file';
+    const name = `${randomUUID().slice(0, 8)}-${safe}`, dest = join(dir, name);
+    try { linkSync(path, dest); } catch { if (statSync(path).size > 100e6) return null; copyFileSync(path, dest); }
+    return name;
+  } catch { return null; }
+}
+
 // The kernel tools (tools/mcp.mjs hands their calls here): each is an event.
 function tool(name, args = {}) {
   if (name === 'show') {
     if (args.url) { emit({ type: 'shown', url: String(args.url), kind: 'page', title: args.title ?? null }); return 'shown'; }
     const path = isAbsolute(String(args.path ?? '')) ? args.path : resolve(meta.cwd, String(args.path ?? ''));
     if (!args.path || !existsSync(path) || !statSync(path).isFile()) throw new Error(`no file at ${path}`);
-    emit({ type: 'shown', path, kind: kindOf(path), title: args.title ?? null });
+    const kind = kindOf(path), kept = keepShown(path, kind);
+    emit({ type: 'shown', path, kind, title: args.title ?? null, ...(kept ? { kept } : {}) });
     return 'shown';
   }
   if (name === 'ask') {

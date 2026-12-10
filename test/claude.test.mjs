@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { adapterMade, essence, fixture } from '../tools/replay.mjs';
-const { open, claudeEvents, claudeLimits, claudeUsage } = await import('../harness/claude.mjs');
+const { open, claudeEvents, claudeUsage } = await import('../harness/claude.mjs');
 import { readFileSync } from 'node:fs';
 
 const blocksOf = content => content.map(b => b.type === 'image' ? { type: 'image', mimeType: b.source.media_type, data: b.source.data } : { type: 'text', text: b.text });
@@ -90,18 +90,10 @@ test('claude: which kernel tools Claude Code loaded, from its first frame', asyn
   await session.close();
 });
 
-test('claude: each rate_limit_event is a usage event with the windows it names (recorded frames)', () => {
-  const ctx = {}, [both, week] = fixture('claude.usage.jsonl');
-  assert.deepEqual(claudeEvents(both, ctx), [{ type: 'usage', limits: [{ name: '5 hours', used: 0.37, resets: 1790281200000 }, { name: 'Week', used: 0.31, resets: 1790334000000 }] }]);
-  assert.deepEqual(claudeEvents(week, ctx), [{ type: 'usage', limits: [{ name: 'Week', used: 0.81, resets: 1796382000000 }] }]);
-  assert.deepEqual(claudeEvents(week, ctx), [], 'the same windows again are not said twice');
-  // A refusal names its window without a number: it is full.
-  assert.deepEqual(claudeEvents({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1800000000, rateLimitType: 'five_hour' } }, ctx).at(-1).limits, [{ name: '5 hours', used: 1, resets: 1800000000000 }]);
-});
-
-test('claude: a Fable thread\'s frame (recorded 3 Dec): the week and the week with extra usage', () => {
-  const fable = fixture('claude.usage.jsonl')[2];
-  assert.deepEqual(claudeEvents(fable, {})[0].limits, [{ name: 'Week', used: 0.86, resets: 1796382000000 }, { name: 'Week with extra usage', used: 0.93, resets: 1796382000000 }]);
+test('claude: a rate_limit_event names no windows (only the usage call does), even the week with extra usage', () => {
+  const ctx = {};
+  for (const frame of fixture('claude.usage.jsonl')) assert.deepEqual(claudeEvents(frame, ctx), []);
+  assert.deepEqual(claudeEvents({ type: 'rate_limit_event', rate_limit_info: 7 }, {}), []);
 });
 
 const call = JSON.parse(readFileSync(new URL('fixtures/claude.usage-call.json', import.meta.url), 'utf8'));
@@ -116,16 +108,12 @@ test('claude: the usage call (recorded answer): every window it lists, Fable\'s 
 });
 
 test('claude: an unknown window and an unknown field survive; a shape not understood gives nothing and never throws', () => {
-  assert.deepEqual(claudeLimits({ status: 'allowed', shiny: { a: 1 }, unifiedWindows: { seven_day_fable: { utilization: 0.5, resetsAt: 1800000000, glow: true }, three_day: { utilization: 0.1, resetsAt: 1800000000 } } }),
-    [{ name: 'Week (Fable)', used: 0.5, resets: 1800000000000 }, { name: 'Three day', used: 0.1, resets: 1800000000000 }]);
   assert.deepEqual(claudeUsage({ subscription_type: 'team', rate_limits: { limits: [{ kind: 'monthly_cap', group: 'monthly', percent: 12, resets_at: null, scope: { surface: 'cowork' }, novel: 1 }] } }),
     { limits: [{ name: 'Monthly (cowork)', used: 0.12, resets: null }], plan: 'Team' });
-  for (const odd of [null, 5, 'x', { unifiedWindows: 'x' }, { unifiedWindows: { a: null } }]) assert.deepEqual(claudeLimits(odd ?? {}), []);
   for (const odd of [null, 5, { rate_limits: { limits: 'x' } }, { rate_limits: { limits: [null, 3] } }]) assert.deepEqual(claudeUsage(odd).limits, []);
-  assert.deepEqual(claudeEvents({ type: 'rate_limit_event', rate_limit_info: 7 }, {}), []);
 });
 
-test('claude: the usage call is asked when Claude Code starts and after each turn; without it the frames alone work', async () => {
+test('claude: the usage call is asked when Claude Code starts and after each turn; without it there are no windows, and nothing breaks', async () => {
   for (const has of [true, false]) {
     const events = [];
     let asked = 0;
@@ -139,8 +127,8 @@ test('claude: the usage call is asked when Claude Code starts and after each tur
     await new Promise(r => setTimeout(r, 10));
     const said = events.filter(e => e.limits).map(e => [e.plan ?? null, e.limits.map(l => l.name)]);
     assert.deepEqual(said, has
-      ? [['Max', ['Week', 'Week (Fable)']], [null, ['Week', 'Week with extra usage']]]
-      : [[null, ['Week', 'Week with extra usage']]]);
+      ? [['Max', ['Week', 'Week (Fable)']]]
+      : []);
     if (has) assert.equal(asked, 2, 'asked at the start and after the turn (that one failed, and nothing broke)');
     await session.close();
   }

@@ -2,13 +2,13 @@
 // ($IMPERFECT_HOME/prompt.md), then the person's instruction files the harness would not read by itself.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { code, root, threadsDir } from '../home.mjs';
+import { code, root } from '../home.mjs';
 
 export function openingPrompt() {
   let own = '';
   try { own = readFileSync(join(root, 'prompt.md'), 'utf8').trim(); } catch {}
   const text = readFileSync(join(code, 'prompt.md'), 'utf8').trim() + (own ? `\n\n${own}` : '');
-  return text.replaceAll('{memory}', threadsDir).replaceAll('{search}', join(code, 'search.mjs'));
+  return text.replaceAll('{memory}', root).replaceAll('{search}', join(code, 'search.mjs'));
 }
 
 // dir and every folder above it, outermost first.

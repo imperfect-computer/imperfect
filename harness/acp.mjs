@@ -63,8 +63,10 @@ export function said(ctx) {
   return whole?.text.trim() ? [whole] : [];
 }
 // A tool call is named first, then described by its updates. `started` turns the first and the update into one event.
-const startedPlain = (first, u) => ({ type: 'tool.started', id: first.toolCallId, name: first.title ?? first.kind ?? 'tool', title: u.title ?? first.title ?? '', input: first.rawInput ?? {} });
-const outputOf = u => (u.content ?? []).map(c => c.type === 'diff' ? c.path : c.content?.text ?? '').filter(Boolean).join('\n') || String(u.rawOutput?.output?.OkayOutput ?? u.rawOutput?.output?.Error ?? u.rawOutput?.output ?? '');
+const startedPlain = (first, u) => {
+  const name = first.title && !/\n/.test(first.title) && first.title.length <= 40 ? first.title : first.kind ?? 'tool';
+  return { type: 'tool.started', id: first.toolCallId, name, title: String(u.title ?? first.title ?? '').replace(/\s+/g, ' ').trim() };
+};
 
 // One session/update as log events.
 export function acpEvents(u, ctx, { started = startedPlain, more = () => [] } = {}) {
@@ -86,7 +88,7 @@ export function acpEvents(u, ctx, { started = startedPlain, more = () => [] } = 
     case 'tool_call_update': {
       const out = said(ctx), first = ctx.calls?.get(u.toolCallId);
       if (first) { ctx.calls.delete(u.toolCallId); out.push(started(first, u)); }
-      if (['completed', 'failed'].includes(u.status)) out.push({ type: 'tool.ended', id: u.toolCallId, status: u.status === 'failed' ? 'error' : 'ok', output: outputOf(u) });
+      if (['completed', 'failed'].includes(u.status)) out.push({ type: 'tool.ended', id: u.toolCallId, status: u.status === 'failed' ? 'error' : 'ok' });
       return out;
     }
     // The context in use, where the harness says it (ACP's usage_update).
@@ -135,8 +137,12 @@ export function openAcp(h, { resume, cwd, model, effort, mode = 'auto', mcp, emi
       const r = sessionId ? await current.request('session/resume', { sessionId, ...params }) : await current.request('session/new', params);
       sessionId = r.sessionId ?? sessionId;
       models = r.models?.availableModels ?? [];
-      set = { mode, model: r.models?.currentModelId, options: r.configOptions ?? [] };
-      emit({ type: 'thread.started', harness: h.id, model: set.model ?? model, cwd, session: sessionId, ...(resume ? { resumed: true } : {}) });
+      const options = r.configOptions ?? [];
+      const modelOpt = options.find(o => o.id === 'model' || o.category === 'model');
+      const choices = modelOpt?.options?.length ? modelOpt.options.map(v => [v.value, v.name ?? v.value]) : null;
+      set = { mode, model: modelOpt?.currentValue ?? r.models?.currentModelId, options };
+      emit({ type: 'thread.started', harness: h.id, model: set.model ?? model, cwd, session: sessionId, ...(choices ? { models: choices } : {}), ...(resume ? { resumed: true } : {}) });
+      h.opened?.(r, ctx, emit);
       return current;
     })().catch(e => { opened = null; throw e; });
   }
@@ -146,6 +152,7 @@ export function openAcp(h, { resume, cwd, model, effort, mode = 'auto', mcp, emi
     if (msg.id != null) return ask(msg);
     // A sub-agent's session may report through the same server: only this one's updates count.
     if (p.sessionId !== sessionId || !['session/update', ...(h.methods ?? [])].includes(msg.method)) return;
+    if (p.update?.sessionUpdate === 'config_option_update' && Array.isArray(p.update.configOptions)) { set.options = p.update.configOptions; return; }
     for (const e of acpEvents(p.update ?? {}, ctx, shape)) emit(e);
   }
 
@@ -179,6 +186,7 @@ export function openAcp(h, { resume, cwd, model, effort, mode = 'auto', mcp, emi
       if (error) emit({ type: 'notice', level: 'error', text: error });
       else if (!['end_turn', 'cancelled'].includes(r?.stopReason)) emit({ type: 'notice', level: 'warn', text: `${h.name} stopped: ${r?.stopReason}` });
       emit(error ? { type: 'turn.ended', reason: 'error', error } : { type: 'turn.ended', reason: r?.stopReason === 'cancelled' ? 'interrupted' : 'done' });
+      h.afterTurn?.(ctx, emit);
     };
   }
 

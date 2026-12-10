@@ -27,7 +27,6 @@ export function ago(t) {
   return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 export const size = n => n < 1e3 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(0)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(1)} GB`;
-const clip = (text, n = 4000) => text.length > n ? `${text.slice(0, n)}\n… ${text.length - n} more characters` : text;
 const md = (cls, text) => { const el = h('div', `md ${cls}`); el.innerHTML = renderMarkdown(text); return el; };
 const words = blocks => blocks.filter(b => b.type === 'text').map(b => b.text).join('\n').replace(/\n*\[uploaded: [^\]]*\]/g, '').trim();
 const file = (thread, seq) => `/file?thread=${thread}&seq=${seq}`;
@@ -51,7 +50,7 @@ const pinned = e => ['shown', 'question.asked', 'permission.asked', 'notify', 'n
   && !(e.type === 'notice' && /^set \{/.test(e.text ?? ''))
   || (e.type === 'usage' && e.limit) || (e.type === 'turn.ended' && !['done', 'limit'].includes(e.reason));
 
-// ctx: { thread, folds: Set, keep: Map, answered: Map, waiting: Set, respond, openPage, lightbox, settle }
+// ctx: { thread, keep: Map, answered: Map, waiting: Set, respond, openPage, lightbox, settle }
 export function drawTurn(turn, ctx) {
   const el = h('section', 'turn');
   const segments = [];

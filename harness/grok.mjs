@@ -37,7 +37,7 @@ export function signIn({ start = () => spawn('grok', ['login', '--device-auth'],
 function started(first, u) {
   const input = first.rawInput ?? {}, mcp = /^(.+?)__(.+)$/.exec(input.tool_name ?? '');
   return { type: 'tool.started', id: first.toolCallId, name: mcp ? `mcp__${mcp[1]}__${mcp[2]}` : first.title,
-    title: mcp ? mcp[2] : input.command ?? u.title ?? first.title, input: mcp ? input.tool_input ?? {} : input };
+    title: mcp ? mcp[2] : input.command ?? u.title ?? first.title };
 }
 // Grok's sub-agents, in its own notifications.
 function more(u) {

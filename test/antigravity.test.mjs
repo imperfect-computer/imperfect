@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { fixture } from '../tools/replay.mjs';
-const { open, signedIn, signIn } = await import('../harness/antigravity.mjs');
+const { open, signedIn, signIn, antigravityUsage } = await import('../harness/antigravity.mjs');
 
 const tick = () => new Promise(r => setImmediate(r));
 const idle = async session => { while (session.busy()) await tick(); await tick(); };
@@ -37,12 +37,60 @@ test('antigravity: a new session gets the folder, the kernel tools and imperfect
   assert.deepEqual(agy.asked.map(([m]) => m), ['initialize', 'session/new', 'session/prompt']); // no authenticate: the sign-in Antigravity holds
   assert.deepEqual(made.mcpServers, [{ name: 'imperfect', command: 'node', args: ['mcp.mjs', 't1'], env: [{ name: 'IMPERFECT_HOME', value: '/h' }] }]);
   assert.match(made._meta.antigravity.systemPrompt.append, /imperfect/);
+  assert.match(made._meta.antigravity.systemPrompt.append, /ask_question/);
   assert.deepEqual(events.map(e => [e.type, e.text ?? e.name ?? e.status ?? e.reason ?? e.context?.used ?? null]), [
     ['thread.started', null], ['thinking', 'Looking for the plan first.'], ['tool.started', 'show'], ['tool.ended', 'ok'],
     ['message', 'Here is the plan, on your screen.'], ['usage', 2048], ['turn.ended', 'done']]);
   assert.equal(events[0].harness, 'antigravity');
+  assert.equal('input' in events.find(e => e.type === 'tool.started'), false);
+  assert.equal('output' in events.find(e => e.type === 'tool.ended'), false);
   // In mode auto imperfect answers Antigravity's permission request itself, with its allow option.
   assert.deepEqual(agy.replies, [[7, { outcome: { outcome: 'selected', optionId: 'allow-once' } }]]);
+});
+
+test('antigravity: live model options from configOptions, set via set_config_option, and quotas from agy usage', async () => {
+  const options = [
+    { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }] },
+    { id: 'thought_level', name: 'Thinking Level', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }] },
+  ];
+  const afterModel = [options[0], { id: 'thought_level', name: 'Thinking Level', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] }];
+  const usageJson = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [
+    { name: 'Gemini Models', buckets: [
+      { window: 'weekly', remaining_fraction: 0.99, reset_time: '2026-12-17T04:35:44Z' },
+      { window: '5h', remaining_fraction: 0.95, reset_time: '2026-12-10T09:35:44Z' },
+    ] },
+    { name: 'Claude and GPT models', buckets: [
+      { window: 'weekly', remaining_fraction: 1 },
+      { window: '5h', remaining_fraction: 0.8 },
+    ] },
+  ] } } });
+  const agy = standIn({
+    initialize: hello,
+    'session/new': { sessionId: 'agy-s2', configOptions: options, _meta: { antigravity: { tier: { name: 'Google AI Pro' } } } },
+    'session/set_config_option': { configOptions: afterModel },
+    'session/prompt': { stopReason: 'end_turn' },
+  });
+  const events = [];
+  let polls = 0;
+  const session = open({ cwd: '/tmp', model: 'gemini-4-carbon', effort: 'medium', emit: e => events.push(e), server: agy.server, usage: async () => { polls++; return usageJson; } });
+  session.prompt(text('hi'));
+  await idle(session);
+  await new Promise(r => setTimeout(r, 10));
+  const started = events.find(e => e.type === 'thread.started');
+  assert.equal(started.model, 'gemini-4-neon');
+  assert.deepEqual(started.models, [['gemini-4-neon', 'Gemini 4 Neon'], ['gemini-4-carbon', 'Gemini 4 Carbon']]);
+  assert.deepEqual(agy.asked.filter(([m]) => m === 'session/set_config_option').map(([, p]) => [p.configId, p.value]), [['model', 'gemini-4-carbon'], ['thought_level', 'medium']]);
+  const quotas = events.filter(e => e.type === 'usage' && e.limits);
+  assert.equal(polls, 2, 'polled at session start and after the turn');
+  assert.equal(quotas.length, 1, 'identical quotas are emitted once');
+  assert.equal(quotas[0].plan, 'Google AI Pro');
+  assert.deepEqual(quotas[0].limits, [
+    { name: '5 hours (Gemini)', used: 0.05, resets: Date.parse('2026-12-10T09:35:44Z') },
+    { name: 'Week (Gemini)', used: 0.01, resets: Date.parse('2026-12-17T04:35:44Z') },
+    { name: '5 hours (Claude and GPT)', used: 0.2, resets: null },
+    { name: 'Week (Claude and GPT)', used: 0, resets: null },
+  ]);
+  for (const odd of [null, '', '{bad', { command: { data: { groups: 'x' } } }]) assert.deepEqual(antigravityUsage(odd).limits, []);
 });
 
 test('antigravity: asking first, the permission waits for the person; model and effort go with the next turn', async () => {

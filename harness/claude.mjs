@@ -75,8 +75,6 @@ const PLUGINS_OFF = Object.fromEntries(['agents-md', 'plugin-authoring', 'verbs'
 // Claude Code gives its reset times in seconds.
 const ms = at => at == null ? null : at < 1e12 ? at * 1000 : at;
 
-const text = content => typeof content === 'string' ? content
-  : Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => b.text).join('\n') : '';
 const titleOf = (name, input = {}) => input.description || input.command || input.file_path || input.pattern || input.url || input.query || name;
 
 // A subscription sign-in, never API billing (v1 claude-runtime.mjs:30).
@@ -117,11 +115,11 @@ export function claudeEvents(msg, ctx) {
     for (const b of msg.message?.content ?? []) {
       if (b.type === 'text' && b.text) out.push({ type: 'message', role: 'assistant', text: b.text, ...parent });
       if (b.type === 'thinking' && b.thinking) out.push({ type: 'thinking', text: b.thinking, ...parent });
-      if (b.type === 'tool_use') out.push({ type: 'tool.started', id: b.id, name: b.name, title: titleOf(b.name, b.input), input: b.input ?? {}, ...parent });
+      if (b.type === 'tool_use') out.push({ type: 'tool.started', id: b.id, name: b.name, title: titleOf(b.name, b.input), ...parent });
     }
   } else if (msg.type === 'user') {
     for (const b of Array.isArray(msg.message?.content) ? msg.message.content : []) {
-      if (b.type === 'tool_result') out.push({ type: 'tool.ended', id: b.tool_use_id, status: b.is_error ? 'error' : 'ok', output: text(b.content) });
+      if (b.type === 'tool_result') out.push({ type: 'tool.ended', id: b.tool_use_id, status: b.is_error ? 'error' : 'ok' });
     }
   } else if (msg.type === 'result') {
     const u = msg.usage ?? {}, last = (u.iterations ?? []).at(-1) ?? u;
@@ -133,8 +131,7 @@ export function claudeEvents(msg, ctx) {
     ctx.interrupted = ctx.limited = false;
   } else if (msg.type === 'rate_limit_event') {
     const r = msg.rate_limit_info ?? {};
-    if (r.status === 'rejected') ctx.resets = ms(r.resetsAt);
-    out.push(...said(ctx, 'frame', claudeLimits(r)));
+    if (r.status === 'rejected') ctx.resets = ms(r.resetsAt); // the windows themselves come only from the usage call
   }
   return out;
 }
@@ -154,24 +151,13 @@ export function windowName(key) {
 }
 const win = (name, used, resets) => typeof used === 'number' && Number.isFinite(used)
   ? { name, used: Math.round(Math.min(1, Math.max(0, used)) * 1e4) / 1e4, resets: ms(typeof resets === 'string' ? Date.parse(resets) || null : resets) } : null;
-// A usage event when the windows changed since this source last said them.
-function said(ctx, source, limits, plan) {
+// A usage event when the windows changed since they were last said.
+function said(ctx, limits, plan) {
   if (!limits.length && !plan) return [];
   const key = JSON.stringify([limits, plan]);
-  if ((ctx.said ??= {})[source] === key) return [];
-  ctx.said[source] = key;
+  if (ctx.said === key) return [];
+  ctx.said = key;
   return [{ type: 'usage', limits, ...(plan ? { plan } : {}) }];
-}
-
-// The windows one rate_limit_event names: the one it is about, and any others
-// it carries (unifiedWindows). Utilization is a fraction; a refusal is a full
-// window. A shape not understood gives nothing.
-export function claudeLimits(r) {
-  try {
-    const all = { ...(r.unifiedWindows && typeof r.unifiedWindows === 'object' ? r.unifiedWindows : {}) };
-    if (r.rateLimitType) all[r.rateLimitType] ??= { utilization: r.utilization ?? (r.status === 'rejected' ? 1 : null), resetsAt: r.resetsAt };
-    return Object.entries(all).map(([key, w]) => win(windowName(key), w?.utilization, w?.resetsAt)).filter(Boolean);
-  } catch { return []; }
 }
 
 // What Claude Code's /usage knows, through the Agent SDK's EXPERIMENTAL and
@@ -266,14 +252,14 @@ export function open({ resume, cwd, model, effort, fast = null, mode = 'auto', m
     if (msg.type === 'result') usage(q);
   }
 
-  // Asked when Claude Code starts and after each turn; missing, slow or
-  // changed, it says nothing and the frames alone carry the limits.
+  // Asked when Claude Code starts and after each turn. Its list is the whole list (what Claude Code's own /usage
+  // shows for this plan), so a window the plan does not have never appears; missing, slow or changed, it says nothing.
   function usage(current) {
     const ask = current?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
     if (typeof ask !== 'function') return;
     let timer;
     Promise.race([Promise.resolve().then(() => ask.call(current, { skipBehaviors: true })), new Promise((_, no) => { timer = setTimeout(no, 20_000); })])
-      .then(a => { const { limits, plan } = claudeUsage(a); for (const e of said(ctx, 'usage', limits, plan)) emit(e); })
+      .then(a => { const { limits, plan } = claudeUsage(a); for (const e of said(ctx, limits, plan)) emit(e); })
       .catch(() => {}).finally(() => clearTimeout(timer));
   }
 

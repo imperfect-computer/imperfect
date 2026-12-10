@@ -9,20 +9,43 @@ export const id = 'antigravity';
 export async function detect() {
   let version = null;
   try { version = /\d+\.\d+\.\d+/.exec(execFileSync('agy', ['--version'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }))?.[0] ?? null; } catch {}
-  return { installed: Boolean(version), version, can: { steer: false, images: true, subagents: false, limits: false } };
+  return { installed: Boolean(version), version, can: { steer: false, images: true, subagents: false, limits: true } };
 }
 
 // Signing in (Settings): Antigravity's own sign-in, started and shown; imperfect never reads a credential.
 export const install = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 const cli = args => new Promise(done => execFile('agy', args, { timeout: 30_000 }, (e, out, err) => done(`${out ?? ''}${err ?? ''}`)));
+const planOf = a => [a?.tier, a?.plan, a?.subscription, a?.userTier].find(v => typeof v === 'string' && v) ?? a?.tier?.name ?? null;
 // `agy usage --json` answers with the account's quota when signed in, and asks to sign in when not.
 export function signedIn(out) {
   let a;
   try { a = JSON.parse(out); } catch { return { signedIn: /sign in|log ?in|authenticat/i.test(out) ? false : null, plan: null }; }
-  const plan = [a?.tier, a?.plan, a?.subscription, a?.userTier].find(v => typeof v === 'string' && v) ?? a?.tier?.name ?? null;
-  return { signedIn: true, plan };
+  return { signedIn: true, plan: planOf(a) };
 }
 export async function account() { return signedIn(await cli(['usage', '--json'])); }
+
+// What `agy usage --json` reports: per-group 5-hour and weekly buckets, each with remaining_fraction and reset_time.
+const windowLabel = (w, name) => w === '5h' ? '5 hours' : w === 'weekly' ? 'Week' : String(w || name || 'Limit');
+export function antigravityUsage(raw, fallbackPlan = null) {
+  try {
+    const a = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const groups = Array.isArray(a?.command?.data?.groups) ? a.command.data.groups : [];
+    const limits = [];
+    for (const g of groups) {
+      const scope = groups.length > 1 && typeof g?.name === 'string' ? g.name.replace(/\s+models$/i, '').trim() : '';
+      const buckets = (Array.isArray(g?.buckets) ? g.buckets : [])
+        .filter(b => typeof b?.remaining_fraction === 'number' && Number.isFinite(b.remaining_fraction))
+        .sort((x, y) => (x.window === '5h' ? 0 : 1) - (y.window === '5h' ? 0 : 1));
+      for (const b of buckets) {
+        const base = windowLabel(b.window, b.name);
+        const used = Math.round(Math.min(1, Math.max(0, 1 - b.remaining_fraction)) * 1e4) / 1e4;
+        const resets = typeof b.reset_time === 'string' && b.reset_time ? (Date.parse(b.reset_time) || null) : null;
+        limits.push({ name: scope ? `${base} (${scope})` : base, used, resets });
+      }
+    }
+    return { limits, plan: planOf(a) ?? fallbackPlan ?? null };
+  } catch { return { limits: [], plan: fallbackPlan ?? null }; }
+}
 // Out: its ACP server's own logout.
 export async function signOut({ server = acpServer('Antigravity', 'agy', ['acp']) } = {}) {
   const s = server({ onMessage: () => {}, onExit: () => {} });
@@ -47,25 +70,55 @@ export function signIn({ start = () => spawn('agy', ['acp', '--login'], { stdio:
   });
 }
 
-const antigravity = {
-  id, name: 'Antigravity', server: acpServer('Antigravity', 'agy', ['acp']), autoAllow: true,
-  // The folder, the kernel tools, and imperfect's prompt (with the person's instruction files above the project, which
-  // Antigravity does not read itself) appended to its own system prompt.
-  session: ({ cwd, mcp }) => ({ cwd, mcpServers: mcpServers(mcp), _meta: { antigravity: { systemPrompt: {
-    append: [openingPrompt(), personInstructions(instructionFiles(aboveGitRoot(cwd), ['AGENTS.md', 'GEMINI.md']))].filter(Boolean).join('\n\n') } } } }),
-  // The model by session/set_model; the effort by its thinking-level option, matched by the option's value or name.
-  async settle(current, sessionId, want, set, emit) {
-    const warn = (what, e) => emit({ type: 'notice', level: 'warn', text: `Antigravity did not take ${what}: ${e.message}` });
-    if (want.model && set.model !== want.model) {
-      set.model = want.model;
-      await current.request('session/set_model', { sessionId, modelId: want.model }).catch(e => warn(`model ${want.model}`, e));
-    }
-    if (want.effort && set.effort !== want.effort) {
-      set.effort = want.effort;
-      const option = set.options.find(o => /thinking|effort|reason/i.test(`${o.id} ${o.name}`));
-      const value = option?.options?.find(v => [v.value, v.name].some(x => String(x).toLowerCase() === want.effort))?.value;
-      if (option && value) await current.request('session/set_config_option', { sessionId, configId: option.id, value }).catch(e => warn(`effort ${want.effort}`, e));
-    }
-  },
-};
-export const open = options => openAcp(antigravity, options);
+// Antigravity's own built-in tools overlap with imperfect's kernel; keep one mental model.
+const RECONCILE = 'In imperfect, prefer imperfect\'s `ask` and `show` tools over `ask_question`, artifacts, or `update_steps`, and write plain paths instead of `file://` links.';
+
+function pollUsage(ctx, emit, fetchUsage) {
+  if (!fetchUsage) return;
+  Promise.resolve().then(fetchUsage).then(out => {
+    const { limits, plan } = antigravityUsage(out, ctx.plan);
+    if (!limits.length && !plan) return;
+    const key = JSON.stringify([limits, plan]);
+    if (ctx.said === key) return;
+    ctx.said = key;
+    emit({ type: 'usage', limits, ...(plan ? { plan } : {}) });
+  }).catch(() => {});
+}
+
+function makeHarness(fetchUsage) {
+  return {
+    id, name: 'Antigravity', server: acpServer('Antigravity', 'agy', ['acp', '--disable-telemetry']), autoAllow: true,
+    // The folder, the kernel tools, and imperfect's prompt (with the person's instruction files above the project, which
+    // Antigravity does not read itself) appended to its own system prompt.
+    session: ({ cwd, mcp }) => ({ cwd, mcpServers: mcpServers(mcp), _meta: { antigravity: { systemPrompt: {
+      append: [openingPrompt(), RECONCILE, personInstructions(instructionFiles(aboveGitRoot(cwd), ['AGENTS.md', 'GEMINI.md']))].filter(Boolean).join('\n\n') } } } }),
+    opened(r, ctx, emit) {
+      ctx.plan = r?._meta?.antigravity?.tier?.name ?? null;
+      pollUsage(ctx, emit, fetchUsage);
+    },
+    afterTurn(ctx, emit) { pollUsage(ctx, emit, fetchUsage); },
+    // Model by its config option (keeping thinking level intact) or session/set_model; effort by its thinking-level option.
+    async settle(current, sessionId, want, set, emit) {
+      const warn = (what, e) => emit({ type: 'notice', level: 'warn', text: `Antigravity did not take ${what}: ${e.message}` });
+      if (want.model && set.model !== want.model) {
+        set.model = want.model;
+        const opt = set.options.find(o => o.id === 'model' || o.category === 'model');
+        const value = opt?.options?.find(v => [v.value, v.name].some(x => String(x).toLowerCase() === want.model.toLowerCase()))?.value;
+        const r = opt && value
+          ? await current.request('session/set_config_option', { sessionId, configId: opt.id, value }).catch(e => { warn(`model ${want.model}`, e); })
+          : await current.request('session/set_model', { sessionId, modelId: want.model }).catch(e => { warn(`model ${want.model}`, e); });
+        if (Array.isArray(r?.configOptions)) set.options = r.configOptions;
+      }
+      if (want.effort && set.effort !== want.effort) {
+        set.effort = want.effort;
+        const option = set.options.find(o => /thought|thinking|effort|reason/i.test(`${o.id} ${o.name}`));
+        const value = option?.options?.find(v => [v.value, v.name].some(x => String(x).toLowerCase() === want.effort.toLowerCase()))?.value;
+        if (option && value) {
+          const r = await current.request('session/set_config_option', { sessionId, configId: option.id, value }).catch(e => { warn(`effort ${want.effort}`, e); });
+          if (Array.isArray(r?.configOptions)) set.options = r.configOptions;
+        }
+      }
+    },
+  };
+}
+export const open = options => openAcp(makeHarness(options.usage === undefined ? (options.server ? null : () => cli(['usage', '--json'])) : options.usage), options);

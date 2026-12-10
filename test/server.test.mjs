@@ -28,12 +28,15 @@ before(async () => {
   writeFileSync(join(dir, 'site', '.env'), 'TOKEN=no');
   writeFileSync(join(dir, 'meta.json'), JSON.stringify({ harness: 'claude', cwd: dir, created: 1, title: 'a film', asked: [{ id: 'q1', question: 'Which?', options: [], seq: 2, by: 'agent' }],
     notified: { seq: 3, title: 'Done', body: 'The film is ready', t: 3 }, limits: { t: 3, windows: [{ name: 'Week', used: 0.4, resets: null }] }, later: 'a field not yet named' }));
+  mkdirSync(join(dir, 'shown'), { recursive: true });
+  writeFileSync(join(dir, 'shown', 'a1b2c3d4-moved.png'), Buffer.from('kept-bytes'));
   writeFileSync(join(dir, 'log.jsonl'), [
     { seq: 1, t: 1, type: 'prompt', blocks: [{ type: 'text', text: 'show me' }] },
     { seq: 2, t: 2, type: 'shown', path: join(dir, 'film.mp4'), kind: 'video' },
     { seq: 3, t: 3, type: 'shown', path: join(dir, 'site', 'index.html'), kind: 'page' },
     { seq: 4, t: 4, type: 'shown', path: join(dir, 'Résumé "final".zip'), kind: 'file' },
-    { seq: 5, t: 5, type: 'turn.ended', reason: 'done' },
+    { seq: 5, t: 5, type: 'shown', path: join(dir, 'gone', 'moved.png'), kept: 'a1b2c3d4-moved.png', kind: 'image' },
+    { seq: 6, t: 6, type: 'turn.ended', reason: 'done' },
   ].map(e => JSON.stringify(e)).join('\n') + '\n');
   // A thread whose summary says busy, with no process: interrupted.
   mkdirSync(join(home, 'threads', 'gone1'), { recursive: true });
@@ -88,6 +91,11 @@ test('a shown file, whole and in a range; nothing that was not shown', async () 
   assert.equal((await fetch(`http://${base}/file?thread=shown1&seq=2`, { headers: { cookie: `imperfect=${secret}`, range: 'bytes=-3' } }).then(r => r.text())), 'def');
   assert.equal((await fetch(`http://${base}/file?thread=shown1&seq=1`, { headers: auth })).status, 404);
   assert.equal((await fetch(`http://${base}/file?thread=shown1&upload=../meta.json`, { headers: auth })).status, 404);
+  // A shown file whose original path moved or disappeared still serves from its kept copy under its original name.
+  const kept = await fetch(`http://${base}/file?thread=shown1&seq=5`, { headers: auth });
+  assert.equal(kept.status, 200);
+  assert.equal(await kept.text(), 'kept-bytes');
+  assert.match(kept.headers.get('content-disposition'), /filename="moved\.png"/);
 });
 
 test('an upload lands in the thread\'s uploads and can be fetched back', async () => {
@@ -149,7 +157,7 @@ test('after hello, threads are the summaries with their open questions', async (
   w.ws.send(JSON.stringify({ op: 'read', thread: 'shown1', from: 2 }));
   for (let i = 0; i < 200 && !w.got.some(m => m.op === 'read'); i++) await new Promise(r => setTimeout(r, 20));
   const read = w.got.find(m => m.op === 'read');
-  assert.deepEqual([read.thread, read.events.map(e => e.seq), read.last], ['shown1', [2, 3, 4, 5], 5]);
+  assert.deepEqual([read.thread, read.events.map(e => e.seq), read.last], ['shown1', [2, 3, 4, 5, 6], 6]);
   w.ws.close();
 });
 

@@ -165,7 +165,7 @@ function sendFile(req, res, path, policy = 'sandbox', name = null) {
   createReadStream(path, { start, end }).on('error', () => res.destroy()).pipe(res);
 }
 
-// The agent's browser (piece.md): a request is handed to one window and waited for: the kind he named (`window`:
+// The agent's browser: a request is handed to one window and waited for: the kind he named (`window`:
 // desk or phone), newest of that kind; else the shell window he pressed or typed in last, else the newest.
 // Nothing is kept but the requests in flight.
 const BROWSE_MS = Number(process.env.IMPERFECT_BROWSE_MS) || 45_000;
@@ -241,9 +241,11 @@ const http = createServer(async (req, res) => {
       // Only what a `shown` event names, or an upload of that thread: never any other path.
       const upload = url.searchParams.get('upload');
       const event = upload ? null : await eventAt(thread, Number(url.searchParams.get('seq')));
-      const file = upload ? join(threadDir(thread), 'uploads', basename(upload)) : event?.type === 'shown' ? event.path : null;
+      const shown = event?.type === 'shown' ? (event.path && existsSync(event.path) ? event.path : event.kept ? join(threadDir(thread), 'shown', basename(event.kept)) : null) : null;
+      const file = upload ? join(threadDir(thread), 'uploads', basename(upload)) : shown;
       if (!file || !existsSync(file) || !statSync(file).isFile()) return json(res, 404, { error: 'nothing shown there' });
-      return sendFile(req, res, file, 'sandbox', upload ? basename(file).replace(/^[0-9a-f]{8}-/, '') : basename(file));
+      const label = upload ? basename(file).replace(/^[0-9a-f]{8}-/, '') : basename(event.path ?? file);
+      return sendFile(req, res, file, 'sandbox', label);
     }
     if (path === '/browse' && req.method === 'POST') {
       let action;
