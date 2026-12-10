@@ -168,22 +168,22 @@ test('after hello, threads are the summaries with their open questions', async (
 });
 
 const browse = action => fetch(`http://${base}/browse`, { method: 'POST', headers: auth, body: JSON.stringify(action) }).then(async r => ({ status: r.status, ...await r.json() }));
-const shellWindow = async (shell, answer) => {
+const shellWindow = async (shell, answer, extra = {}) => {
   const ws = new WebSocket(`ws://${base}/ws`), got = [];
   await new Promise(r => ws.on('open', r));
-  ws.send(JSON.stringify({ op: 'hello', secret, shell }));
+  ws.send(JSON.stringify({ op: 'hello', secret, shell, ...extra }));
   ws.on('message', d => { const m = JSON.parse(d); if (m.op !== 'browse') return; got.push(m); if (answer) ws.send(JSON.stringify({ op: 'browsed', id: m.id, result: `${answer} did ${m.action}` })); });
   await new Promise(r => ws.once('message', r));
   return { ws, got, used: () => new Promise(r => { ws.send(JSON.stringify({ op: 'used' })); setTimeout(r, 50); }) };
 };
 
-test('the agent\'s browser: to the kind named, else desk when open, else phone (used last, then newest within a kind); none open is said plainly; one that does not answer times out', async () => {
+test('the agent\'s browser: to the kind named, else desk when open, else phone (used last, then local, then newest within a kind); none open is said plainly; one that does not answer times out', async () => {
   assert.equal((await fetch(`http://${base}/browse`, { method: 'POST', body: '{"action":"look"}' })).status, 401);
   const tab = await shellWindow(false, 'tab');
   const none = await browse({ action: 'look' });
   assert.equal(none.status, 503);
   assert.match(none.error, /No imperfect window with a browser is open/);
-  const desk = await shellWindow('desk', 'desk'), phone = await shellWindow('phone', 'phone');
+  const desk = await shellWindow('desk', 'desk', { local: true }), phone = await shellWindow('phone', 'phone');
   assert.equal((await browse({ action: 'look' })).result, 'desk did look', 'defaults to desk even when phone opened later');
   await phone.used();
   assert.deepEqual(await browse({ action: 'open', url: 'example.com' }), { status: 200, result: 'desk did open' }, 'picking up phone does not pull browser off desk');
@@ -192,14 +192,18 @@ test('the agent\'s browser: to the kind named, else desk when open, else phone (
   assert.equal((await browse({ action: 'look', window: 'phone' })).result, 'phone did look', 'named: phone');
   const phone2 = await shellWindow('phone', 'phone2');
   assert.equal((await browse({ action: 'look', window: 'phone' })).result, 'phone did look', 'named: phone used last wins over newer unused phone2');
-  const desk2 = await shellWindow('desk', 'desk2');
-  assert.equal((await browse({ action: 'look' })).result, 'desk2 did look', 'two unused desks: newest wins');
+  const desk2 = await shellWindow('desk', 'desk2', { local: false });
+  assert.equal((await browse({ action: 'look' })).result, 'desk did look', 'two unused desks: local PC wins over newer remote desk');
+  await desk2.used();
+  assert.equal((await browse({ action: 'look' })).result, 'desk2 did look', 'two desks: used last wins even if remote');
   await desk.used();
-  assert.equal((await browse({ action: 'look' })).result, 'desk did look', 'two desks: used last wins');
   assert.equal((await browse({ action: 'look', window: 'desk' })).result, 'desk did look', 'named desk: used last wins');
+  const desk3 = await shellWindow('desk', 'desk3', { focused: true });
+  assert.equal((await browse({ action: 'look' })).result, 'desk3 did look', 'focused window on hello counts as used');
   assert.equal((await browse({ action: 'look', window: 'laptop' })).status, 400);
   desk.ws.close();
   desk2.ws.close();
+  desk3.ws.close();
   await new Promise(r => setTimeout(r, 50));
   const gone = await browse({ action: 'look', window: 'desk' });
   assert.equal(gone.status, 503);

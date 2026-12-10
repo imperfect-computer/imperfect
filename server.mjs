@@ -195,15 +195,15 @@ function sendFile(req, res, path, policy = 'sandbox', name = null) {
 }
 
 // The agent's browser: a request is handed to one window and waited for: the kind he named (`window`:
-// desk or phone), else desk when any desk window is open, else phone; within a kind, the one used last, else newest.
+// desk or phone), else desk when any desk window is open, else phone; within a kind, the one used last, else local, else newest.
 // Nothing is kept but the requests in flight.
 const BROWSE_MS = Number(process.env.IMPERFECT_BROWSE_MS) || 45_000;
-const shells = new Map(); // a shell window's send -> {kind: desk|phone, used, since}: when he last used it, the order it came in
+const shells = new Map(); // a shell window's send -> {kind: desk|phone, local, used, since}: when he last used it, the order it came in
 let hellos = 0;
 const browsing = new Map(); // request id -> {to, done}
 function browse({ window: kind, ...action }) {
   if (kind !== undefined && !['desk', 'phone'].includes(kind)) return Promise.resolve({ status: 400, error: 'window is desk or phone' });
-  const [to] = [...shells].filter(([, s]) => !kind || s.kind === kind).sort(([, a], [, b]) => (b.kind === 'desk') - (a.kind === 'desk') || b.used - a.used || b.since - a.since)[0] ?? [];
+  const [to] = [...shells].filter(([, s]) => !kind || s.kind === kind).sort(([, a], [, b]) => (b.kind === 'desk') - (a.kind === 'desk') || b.used - a.used || b.local - a.local || b.since - a.since)[0] ?? [];
   if (!to) return Promise.resolve({ status: 503, error: kind ? `No ${kind} window of imperfect with a browser is open: the ${kind === 'desk' ? 'desk' : 'phone'} app must be open.` : 'No imperfect window with a browser is open: the desk app or the phone app must be open.' });
   const id = randomUUID();
   return new Promise(resolve => {
@@ -334,7 +334,8 @@ const http = createServer(async (req, res) => {
 // One window: its own socket to each thread it watches or speaks to.
 // Commands are sent once and never replayed.
 const windows = new Set();
-function window(ws) {
+function window(ws, req) {
+  const localReq = !req?.headers?.['x-forwarded-for'] && /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req?.headers?.host || '');
   const sockets = new Map();
   const send = obj => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
   async function socket(id) {
@@ -365,7 +366,7 @@ function window(ws) {
     if (!hello) {
       if (msg?.op !== 'hello' || !paired(msg.secret)) return ws.close(4001, 'hello');
       hello = true; clearTimeout(shut); windows.add(send);
-      if (msg.shell) shells.set(send, { kind: msg.shell === 'phone' ? 'phone' : 'desk', used: 0, since: ++hellos }); // a shell's web view: it can carry the agent's browser
+      if (msg.shell) shells.set(send, { kind: msg.shell === 'phone' ? 'phone' : 'desk', local: typeof msg.local === 'boolean' ? msg.local : localReq, used: msg.focused ? Date.now() : 0, since: ++hellos }); // a shell's web view: it can carry the agent's browser
       return send({ op: 'hello', voice: Boolean(await voice()), version, harnesses: detected });
     }
     if (!msg) return send({ op: 'error', message: 'bad json' });
@@ -384,6 +385,7 @@ function window(ws) {
         return send({ op: 'created', thread: id, ref: msg.ref });
       }
       if (!['sub', 'read', 'prompt', 'interrupt', 'respond', 'dismiss', 'set'].includes(msg.op)) throw new Error(`unknown op ${msg.op}`);
+      if (shells.has(send) && ['prompt', 'respond'].includes(msg.op)) shells.get(send).used = Date.now();
       if (!validId(msg.thread) || !existsSync(threadDir(msg.thread))) throw new Error(`no thread ${msg.thread}`);
       const { thread, ...rest } = msg;
       if (msg.op === 'sub') { sockets.get(thread)?.destroy(); sockets.delete(thread); } // a fresh replay on a fresh socket
@@ -411,6 +413,6 @@ watchAll();
 const wss = new WebSocketServer({ noServer: true });
 http.on('upgrade', (req, sock, head) => {
   if (new URL(req.url, 'http://x').pathname !== '/ws') { sock.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
-  wss.handleUpgrade(req, sock, head, ws => window(ws));
+  wss.handleUpgrade(req, sock, head, ws => window(ws, req));
 });
 http.listen(PORT, '127.0.0.1', async () => console.log(`imperfect v2 on http://127.0.0.1:${http.address().port}/ (open it with #<secret>, the secret is in ${secretFile}); voice ${await voice() ? 'on' : 'off'}`));

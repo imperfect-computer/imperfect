@@ -141,9 +141,9 @@ function hand(a) {
 const EKEYS = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space' };
 
 export function makeBrowser({ $, shell, web, store, send, address, openBrowser, go }) {
-  // The server hands a request to the kind of window the agent named, else to the shell window he pressed or typed in last.
+  // The server hands a request to the kind of window the agent named, else desk when open, else phone (used last within a kind).
   let usedAt = 0;
-  for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { if (shell && Date.now() - usedAt > 3000 && send({ op: 'used' })) usedAt = Date.now(); }, true);
+  for (const e of ['pointerdown', 'keydown', 'focus']) addEventListener(e, () => { if (shell && (e === 'focus' || Date.now() - usedAt > 3000) && send({ op: 'used' })) usedAt = Date.now(); }, true);
 
   // Into the web view: Electron's <webview> runs it itself; the Android shell answers through imperfectViewResult.
   const evals = new Map();

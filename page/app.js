@@ -65,7 +65,7 @@ let ws = null, heard = 0, retry = 0, retryTimer = null, offlineTimer = null;
 function connect() {
   clearTimeout(retryTimer);
   const sock = ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`);
-  sock.onopen = () => sock.send(JSON.stringify({ op: 'hello', secret, shell: globalThis.imperfectShell?.kind === 'electron' ? 'desk' : globalThis.imperfectShell?.viewEval ? 'phone' : false })); // a shell that can carry the agent's browser, and which kind
+  sock.onopen = () => sock.send(JSON.stringify({ op: 'hello', secret, shell: globalThis.imperfectShell?.kind === 'electron' ? 'desk' : globalThis.imperfectShell?.viewEval ? 'phone' : false, local: ['127.0.0.1', 'localhost'].includes(location.hostname), focused: document.hasFocus() })); // a shell that can carry the agent's browser, and which kind
   sock.onmessage = m => { if (ws === sock) { heard = Date.now(); receive(JSON.parse(m.data)); } };
   sock.onclose = ev => {
     if (ws !== sock) return;
