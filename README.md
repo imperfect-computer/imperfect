@@ -1,83 +1,90 @@
+<p align="left">
+  <img src="brand/mark.svg" width="44" height="44" alt="imperfect">
+</p>
+
 # imperfect
 
-One place for your coding agents (Claude Code, Codex, Grok Build, Antigravity), on your own computer, from your desk and
-your phone. A small server runs each conversation as a thread; a page shows them. No account, no cloud of ours.
-Website: [imperfect.computer](https://imperfect.computer).
+**One home for all your coding agents—on your own computer, from your desk and your phone.**
+
+Run [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Grok Build](https://x.ai/cli), and [Antigravity](https://antigravity.google/docs/getting-started/) side by side using your own subscriptions. Talk to your computer away from your desk, see what agents build instead of reading walls of terminal logs, and keep one shared memory across every lab—in plain files on your own disk.
+
+No account. No cloud of ours. No frontend build step. Website: [imperfect.computer](https://imperfect.computer).
+
+![imperfect on desk and phone](brand/preview.png)
 
 ## Install
 
-macOS or Linux (on Windows, inside WSL):
+macOS, Linux, or Windows (WSL):
 
-    curl -fsSL https://imperfect.computer/install.sh | sh
+```sh
+curl -fsSL https://imperfect.computer/install.sh | sh
+```
 
-It puts the code in `~/imperfect`, installs Node.js 22 if you have none, starts the server at login (launchd or a
-systemd user unit), and prints your local link (`http://127.0.0.1:5070/#<secret>`). Run it again to update.
+Installs into `~/imperfect`, installs Node.js 22 if needed, starts the server at login (`launchd` or `systemd`), and prints your private local link (`http://127.0.0.1:5070/#<secret>`). Run the same command to update.
 
-## First run
+## Why imperfect
 
-1. Open the link `install.sh` prints (or start the desk app: `cd ~/imperfect/shell/desk && npm install && npm start`).
-2. With no harness signed in yet, imperfect opens on **Sign in to your agents**. Install at least one coding agent
-   with your own subscription—[Claude Code](https://docs.claude.com/en/docs/claude-code),
-   [Codex](https://github.com/openai/codex), [Grok Build](https://x.ai/cli), or
-   [Antigravity](https://antigravity.google/docs/getting-started/) (driven unmodified over the Agent Client Protocol)—and
-   sign in right from that screen (or later from **Settings → Harnesses**). imperfect never sees or stores your credentials.
-3. Press **Continue** and that first agent opens a **Welcome to imperfect** thread to show how `show` and `ask` work
-   and offer to set up the rest for you—including optional offline speech-to-text (downloads the ~480 MB Parakeet model
-   into `~/.imperfect/models/`, turns on immediately with no restart), the desk app, phone pairing, or the other agents.
-4. **Use it from your phone:** Install [Tailscale](https://tailscale.com) on your computer and phone, then expose your
-   server privately over HTTPS with one command:
+- **Every lab, unmodified.** Drives each official runtime directly (including Antigravity over the Agent Client Protocol). Sign in through each harness's own flow—imperfect never reads or stores your credentials.
+- **Built for leaving your desk.** Pair your phone privately over Tailscale, speak with optional offline speech-to-text (local Parakeet model, no cloud transcription), and get pinged only when an agent needs you.
+- **Four tools, not a wall of logs.** Every agent gets `show` (put a file, image, video, or page in front of you), `ask` (leave a question and keep working), `notify` (reach your phone), and `browser` (drive a real browser window you can watch).
+- **One memory across every lab.** No lossy summaries, no brittle extraction pipeline, no vendor lock-in. Every word you send, every final reply, every `ask`, and every `show`n artifact is stored verbatim in plain files on your machine (`~/.imperfect/v2`). Any agent queries that ground truth on the fly and discards its working notes when done. Your newest word always wins.
 
-       tailscale serve --bg http://127.0.0.1:5070
+## Getting started
 
-   **Settings → Pair your phone** automatically picks up that private HTTPS address and builds your pairing link.
-   - **Android:** download [`imperfect-android.apk`](https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk)
-     on your phone, install it (allow installing from your browser once), and paste your pairing link.
-   - **iPhone:** the native iOS app is not built yet (see [shell/ios/README.md](shell/ios/README.md) if you want to help
-     build it); you can open your pairing link in Safari in the meantime.
+1. **Open imperfect** via the local link printed by `install.sh` (or run the Electron desk app with `cd ~/imperfect/shell/desk && npm install && npm start`).
+2. **Sign in to at least one agent** on the opening screen—Claude Code, Codex, Grok Build, or Antigravity—using your own subscription.
+3. **Press Continue.** Your first agent opens a **Welcome to imperfect** thread to demonstrate `show` and `ask` and help set up optional extras: offline speech-to-text (~480 MB downloaded into `~/.imperfect/models/`), the desk app, phone pairing, or additional harnesses.
 
-## Memory
+### Use it from your phone
 
-imperfect does not build a bespoke memory layer on top of your conversations. Hand-crafted memory systems—custom
-extraction pipelines, lossy summaries, proprietary schemas—bake in today's limits and quietly drift from what you
-actually said as models and context windows outgrow them.
+Install [Tailscale](https://tailscale.com) on your computer and phone, then expose your local server privately over HTTPS:
 
-Instead, imperfect keeps **ground truth**, verbatim, in plain files on your own computer (`~/.imperfect/v2`):
+```sh
+tailscale serve --bg http://127.0.0.1:5070
+```
 
-- **What gets kept:** every word you send, every final reply your agents write, every `ask` question and answer, and
-  every artifact finalized and `show`n (copied into `threads/<id>/shown/` so it stays durable even if a working folder
-  moves). Ephemeral tool-call exhaust is not treated as memory.
-- **Intelligence builds its own memory on the fly:** when an agent needs context—what you meant, what you decided, what
-  you were working on—it queries the ground truth directly, derives whatever working view it needs for the task, and
-  discards it when done. Your newest word always wins.
-- **One memory across every harness:** because the record lives locally in plain JSONL and files rather than inside one
-  provider's cloud, Claude Code, Codex, Grok Build, Antigravity, and whatever comes next all share the same ground truth.
-  Nothing is locked inside one vendor's account.
+Open **Settings → Pair your phone** to grab your private pairing link:
 
-Every agent gets `search.mjs` to read it directly (and can inspect the files themselves whenever a task needs more):
+- **Android:** download [`imperfect-android.apk`](https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk), install it, and paste your pairing link.
+- **iPhone:** open your pairing link in Safari (a native iOS app is planned—see [shell/ios/README.md](shell/ios/README.md) if you want to help build it).
 
-    node ~/imperfect/search.mjs <words…>          # your words first, then shown artifacts and agents', newest first
-    node ~/imperfect/search.mjs --thread <id>     # one thread's clean ground truth
-    node ~/imperfect/search.mjs --since 7d        # chronological ground truth (24h, 7d, 2w, or YYYY-MM-DD; optional --until)
+## Ground-truth memory
+
+Hand-crafted memory systems—custom extraction pipelines, lossy summaries, proprietary schemas—bake in today's limits and quietly drift from what you actually said as models improve.
+
+imperfect keeps **ground truth**, verbatim, in `~/.imperfect/v2`:
+
+- `threads/` — every thread's log, uploads, and kept `shown/` artifacts (copied in so they stay durable even if a working folder moves). Ephemeral tool-call exhaust is left out.
+- `record/` — optional imported conversation history.
+- `apps.json` and `prompt.md` — your Apps drawer entries and standing instructions appended to every agent.
+
+Every agent queries the record directly with `search.mjs`:
+
+```sh
+node ~/imperfect/search.mjs <words…>        # your words first, then shown artifacts and agents', newest first
+node ~/imperfect/search.mjs --thread <id>   # one thread's clean ground truth
+node ~/imperfect/search.mjs --since 7d      # chronological ground truth (24h, 7d, 2w, or YYYY-MM-DD; optional --until)
+```
 
 ## How it is laid out
 
-    server.mjs       serves the page and relays between windows and threads (127.0.0.1:5070)
-    thread.mjs       one thread: runs a harness, writes its log, answers on a socket
-    harness/         one adapter per harness, one contract (Grok Build and Antigravity share acp.mjs)
-    tools/mcp.mjs    the four kernel tools every agent gets: show, ask, notify, browser
-    outside.mjs      imperfect as an MCP server (/mcp), for agents elsewhere
-    search.mjs       ground-truth memory: keyword search, --thread <id>, --since/--until <7d|date>
-    prompt.md        what every agent is told
-    page/            the web UI, plain ES modules, no build step (browse.js handles the agent's browser)
-    voice/           optional local speech to text (Parakeet via sherpa-onnx)
-    shell/desk       the desk app (Electron)
-    shell/android    the Android app; its APK is on each release
-    shell/ios        the iPhone app: a plan, not built yet
-    test/            npm test (55+ fast offline tests, no live harness needed)
+Small, plain ES modules, zero frontend build step:
 
-Your data lives in `~/.imperfect/v2`: `threads/` (each thread's log, uploads, and kept `shown/` artifacts), `record/`
-(optional imported conversation history), the pairing `secret`, and your own `apps.json` (web apps and programs for the
-Apps drawer) and `prompt.md` (appended to what every agent is told).
+```text
+server.mjs       serves the page and relays between windows and threads (127.0.0.1:5070)
+thread.mjs       one thread: runs a harness, writes its log, answers on a socket
+harness/         one adapter per harness, one contract (Grok Build and Antigravity share acp.mjs)
+tools/mcp.mjs    the four kernel tools every agent gets: show, ask, notify, browser
+outside.mjs      imperfect as an MCP server (/mcp), for agents elsewhere
+search.mjs       ground-truth memory: keyword search, --thread <id>, --since/--until
+prompt.md        what every agent is told
+page/            the web UI, plain ES modules, no build step (browse.js handles the agent's browser)
+voice/           optional local speech to text (Parakeet via sherpa-onnx)
+shell/desk       the desk app (Electron)
+shell/android    the Android app; its APK is on each release
+shell/ios        the iPhone app (planned)
+test/            npm test (55+ fast offline tests, no live harness needed)
+```
 
 ## Contributing
 
