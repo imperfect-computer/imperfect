@@ -34,6 +34,30 @@ systemd user unit), and prints your local link (`http://127.0.0.1:5070/#<secret>
    - **iPhone:** the native iOS app is not built yet (see [shell/ios/README.md](shell/ios/README.md) if you want to help
      build it); you can open your pairing link in Safari in the meantime.
 
+## Memory
+
+imperfect does not build a bespoke memory layer on top of your conversations. Hand-crafted memory systems—custom
+extraction pipelines, lossy summaries, proprietary schemas—bake in today's limits and quietly drift from what you
+actually said as models and context windows outgrow them.
+
+Instead, imperfect keeps **ground truth**, verbatim, in plain files on your own computer (`~/.imperfect/v2`):
+
+- **What gets kept:** every word you send, every final reply your agents write, every `ask` question and answer, and
+  every artifact finalized and `show`n (copied into `threads/<id>/shown/` so it stays durable even if a working folder
+  moves). Ephemeral tool-call exhaust is not treated as memory.
+- **Intelligence builds its own memory on the fly:** when an agent needs context—what you meant, what you decided, what
+  you were working on—it queries the ground truth directly, derives whatever working view it needs for the task, and
+  discards it when done. Your newest word always wins.
+- **One memory across every harness:** because the record lives locally in plain JSONL and files rather than inside one
+  provider's cloud, Claude Code, Codex, Grok Build, Antigravity, and whatever comes next all share the same ground truth.
+  Nothing is locked inside one vendor's account.
+
+Every agent gets `search.mjs` to read it directly (and can inspect the files themselves whenever a task needs more):
+
+    node ~/imperfect/search.mjs <words…>          # your words first, then shown artifacts and agents', newest first
+    node ~/imperfect/search.mjs --thread <id>     # one thread's clean ground truth
+    node ~/imperfect/search.mjs --since 7d        # recent ground truth chronologically (24h, 7d, or YYYY-MM-DD)
+
 ## How it is laid out
 
     server.mjs       serves the page and relays between windows and threads (127.0.0.1:5070)
