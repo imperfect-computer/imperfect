@@ -217,7 +217,7 @@ function drawDash() {
   $('invite').hidden = !empty;
   if (empty && !away.length && state.harnesses?.length && !$('invite').querySelector('.welcome-go')) {
     const start = h('button', 'link welcome-go', 'Start guided setup');
-    start.onclick = () => startWelcome(state.harnesses[0]);
+    start.onclick = () => startWelcome(state.signedIn?.[0] ?? state.harnesses[0]);
     $('invite').append(' ', start);
   }
 }
@@ -960,7 +960,10 @@ function windowSettings() {
 async function harnesses(box, list) {
   list ??= await fetch('/harnesses', { headers: auth }).then(r => r.ok ? r.json() : null, () => null);
   if (!box.isConnected) return;
-  if (list) state.harnesses = list.filter(x => x.installed).map(x => x.id);
+  if (list) {
+    state.harnesses = list.filter(x => x.installed).map(x => x.id);
+    state.signedIn = list.filter(x => x.signedIn).map(x => x.id);
+  }
   clearTimeout(box.again);
   if (list?.some(x => x.signin && !x.signin.error)) box.again = setTimeout(() => harnesses(box), 3000); // until it is done
   else if (box.watch) box.again = setTimeout(() => harnesses(box), 5000); // the first screen: one signed in from a terminal shows too
@@ -1045,6 +1048,7 @@ function startWelcome(harness) {
 // is not known does not bring it up by itself.
 async function welcome(asked) {
   const list = await fetch('/harnesses', { headers: auth }).then(r => r.ok ? r.json() : null, () => null);
+  if (list) state.signedIn = list.filter(x => x.signedIn).map(x => x.id);
   if (!asked && (!list || list.some(x => x.signedIn !== false && x.installed))) return;
   const box = h('div'), go = h('button', 'fill wide', 'Continue');
   let signed = [];
