@@ -23,9 +23,16 @@ systemd user unit), and prints your local link (`http://127.0.0.1:5070/#<secret>
 3. Press **Continue** and that first agent opens a **Welcome to imperfect** thread to show how `show` and `ask` work
    and offer to set up the rest for you—including optional offline speech-to-text (downloads the ~480 MB Parakeet model
    into `~/.imperfect/models/`, turns on immediately with no restart), the desk app, phone pairing, or the other agents.
-4. To reach imperfect from your phone or another computer, expose `127.0.0.1:5070` over HTTPS on your own private
-   network (e.g. Tailscale Serve) and open the pairing link from **Settings → Pair another device** (or pair the
-   [Android app](shell/android/README.md)).
+4. **Use it from your phone:** Install [Tailscale](https://tailscale.com) on your computer and phone, then expose your
+   server privately over HTTPS with one command:
+
+       tailscale serve --bg http://127.0.0.1:5070
+
+   **Settings → Pair your phone** automatically picks up that private HTTPS address and builds your pairing link.
+   - **Android:** download [`imperfect-android.apk`](https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk)
+     on your phone, install it (allow installing from your browser once), and paste your pairing link.
+   - **iPhone:** open your pairing link in Safari and tap **Share → Add to Home Screen** (it launches full-screen;
+     Apple developers interested in building the native Swift shell can check [shell/ios/README.md](shell/ios/README.md)).
 
 ## How it is laid out
 

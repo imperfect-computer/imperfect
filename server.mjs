@@ -1,7 +1,7 @@
 // The server is a view: it serves the page and relays between windows and
 // thread sockets over one WebSocket, takes uploads, serves shown files and
 // hears voice. It holds no state but the pairing secret.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -209,6 +209,20 @@ async function body(req, limit = 1e6) {
   return all;
 }
 
+// Phone pairing: find if Tailscale Serve is already proxying this port over private HTTPS.
+const tailscaleServe = () => new Promise(done => execFile('tailscale', ['serve', 'status', '--json'], { timeout: 2500 }, (e, out) => {
+  if (e?.code === 'ENOENT') return done({ origin: null, tailscale: false });
+  try {
+    const web = JSON.parse(out)?.Web ?? {};
+    const want = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+    for (const [hostPort, cfg] of Object.entries(web)) {
+      if (want.has(cfg?.Handlers?.['/']?.Proxy?.replace(/\/$/, '')))
+        return done({ origin: `https://${hostPort.replace(/:443$/, '')}`, tailscale: true });
+    }
+  } catch {}
+  done({ origin: null, tailscale: true });
+}));
+
 const json = (res, status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
 
 const http = createServer(async (req, res) => {
@@ -281,6 +295,7 @@ const http = createServer(async (req, res) => {
       const file = join(root, 'app', basename(path));
       return existsSync(file) ? sendFile(req, res, file, 'sandbox') : json(res, 404, { error: 'no app published' });
     }
+    if (path === '/pair' && req.method === 'GET') return json(res, 200, { ...(await tailscaleServe()), port: PORT });
     if (path === '/voice' && req.method === 'GET') return json(res, 200, { available: Boolean(await voice()) });
     if (path === '/transcribe' && req.method === 'POST') {
       const v = await voice();

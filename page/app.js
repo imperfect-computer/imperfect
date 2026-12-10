@@ -901,20 +901,44 @@ function seg(key, fallback, values, apply) {
 // Corners: rounded or square (his word, 4 Dec); index.html sets it before the first paint.
 const corners = () => { document.documentElement.dataset.corners = store.get('corners', 'rounded'); place(); };
 corners();
-function windowSettings() {
-  const link = `${location.origin}/#${secret}`, pair = h('div', 'pair'), copy = h('button', null, 'Copy');
-  copy.onclick = () => navigator.clipboard?.writeText(link).then(() => { copy.textContent = 'Copied'; }, () => flash('Copy it by hand.'));
-  // Shown only when asked for: a screen he shares should not carry it.
+const APK_URL = 'https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk';
+const isLocal = () => ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
+function drawPair(wrap, info) {
+  const origin = info?.origin || (!isLocal() ? location.origin : null);
+  const link = `${origin ?? location.origin}/#${secret}`;
+  const copyOf = (text, label = 'Copy') => {
+    const b = h('button', null, label);
+    b.onclick = () => navigator.clipboard?.writeText(text).then(() => { b.textContent = 'Copied'; }, () => flash('Copy it by hand.'));
+    return b;
+  };
   const showLink = h('button', 'link', 'Show the link');
   showLink.onclick = () => showLink.replaceWith(h('code', null, link));
-  pair.append(showLink, copy);
+  const apk = Object.assign(h('a', 'link', 'Download Android app (APK)'), { href: APK_URL, target: '_blank', rel: 'noopener' });
+  const parts = [];
+  if (origin) {
+    parts.push(h('p', 'hint', 'Open this link on your phone or another computer. Anyone with it can use imperfect.'),
+      pairOf(showLink, copyOf(link)));
+  } else {
+    const cmd = `tailscale serve --bg http://127.0.0.1:${info?.port ?? 5070}`;
+    parts.push(h('p', 'hint', 'This computer is only reachable locally right now. To pair your phone, install Tailscale on both devices and run (or ask an agent to run):'),
+      pairOf(h('code', null, cmd), copyOf(cmd)),
+      pairOf(showLink, copyOf(link, 'Copy local link')));
+  }
+  parts.push(pairOf(apk),
+    h('p', 'hint', 'Android: download the APK on your phone, allow installing from your browser once, then paste the pairing link. iPhone: open the pairing link in Safari and tap Share → Add to Home Screen (native Swift spec is in shell/ios/README.md).'));
+  wrap.replaceChildren(...parts);
+}
+
+function windowSettings() {
+  const pairBox = h('div');
+  drawPair(pairBox, null);
   const box = h('div'), body = h('div', 'sheet-body settings'), again = h('button', 'link', 'Open the sign-in screen');
   again.onclick = () => { closePanel(); welcome(true); };
   const voiceVal = h('span', 'value', state.voice == null ? 'Not known while offline' : state.voice ? 'Installed' : 'Not installed (ask an agent to set up voice)');
   body.append(
     h('h3', null, 'Harnesses'), box, again,
     h('h3', null, 'Look'), field('Corners', seg('corners', 'rounded', [['rounded', 'Rounded'], ['square', 'Square']], corners)),
-    h('h3', null, 'Pair another device'), h('p', 'hint', 'Open this link on the other device. Anyone with it can use imperfect.'), pair,
+    h('h3', null, 'Pair your phone or another device'), pairBox,
     h('h3', null, 'This computer'),
     field('Voice', voiceVal),
     field('Version', h('span', 'value', state.version?.slice(0, 7) ?? 'Not known while offline')),
@@ -924,6 +948,7 @@ function windowSettings() {
   fill(body, { name: 'Settings' });
   box.append(h('p', 'hint', 'Asking them…'));
   harnesses(box);
+  fetch('/pair', { headers: auth }).then(r => r.ok ? r.json() : null, () => null).then(d => { if (d && pairBox.isConnected) drawPair(pairBox, d); });
   fetch('/voice', { headers: auth }).then(r => r.ok ? r.json() : null, () => null).then(d => {
     if (!d || !voiceVal.isConnected) return;
     state.voice = Boolean(d.available);
@@ -1000,7 +1025,8 @@ const WELCOME_PROMPT = [
   '1. Write a clean, minimal single-file HTML welcome card in its own folder (~/.imperfect/v2/welcome/index.html) summarizing the four things they can do here—talk or type, inspect work you `show`, answer `ask` cards on the dashboard, and watch you work the built-in browser—and call `show` on it so they can press Open.',
   '2. Call `ask` once with tappable options for what they want you to set up next (do not install or change anything until they choose):',
   '   - Set up local voice (download https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2 into ~/.imperfect/models/parakeet-tdt-0.6b-v2-int8 and ensure ffmpeg is installed; voice turns on immediately with no restart)',
-  '   - Open the desk app or pair a phone (walk them through ~/imperfect/shell/desk or private HTTPS/Tailscale + Settings → Pair another device)',
+  '   - Pair my phone (check `tailscale status` & `tailscale serve status`; offer to run `tailscale serve --bg http://127.0.0.1:5070` so the computer has a private HTTPS address; for Android give them https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk to sideload + the pairing link from Settings; for iPhone have them open the pairing link in Safari → Add to Home Screen, and point Apple devs to ~/imperfect/shell/ios/README.md for the native Swift shell)',
+  '   - Open the desk app (walk them through `cd ~/imperfect/shell/desk && npm install && npm start`)',
   '   - Install the other agents (help install Claude Code, Codex, Grok Build, or Antigravity so they can sign in under Settings → Harnesses)',
   '   - Skip setup — let\'s build something',
   'Keep it warm, short, and practical—no lecture.',

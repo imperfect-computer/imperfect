@@ -120,6 +120,10 @@ test('voice without its model answers 501 and /voice reports unavailable', async
   assert.equal((await fetch(`http://${base}/voice`)).status, 401);
   assert.deepEqual(await fetch(`http://${base}/voice`, { headers: auth }).then(r => r.json()), { available: false });
   assert.equal((await fetch(`http://${base}/transcribe`, { method: 'POST', body: 'x', headers: auth })).status, 501);
+  assert.equal((await fetch(`http://${base}/pair`)).status, 401);
+  const pair = await fetch(`http://${base}/pair`, { headers: auth }).then(r => r.json());
+  assert.equal(typeof pair.tailscale, 'boolean');
+  assert.equal(pair.origin, null); // spare test port is not served by Tailscale
 });
 
 function window(first) {
