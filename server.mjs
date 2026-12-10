@@ -82,6 +82,30 @@ async function voice() {
   return voiceMod?.available() ? voiceMod : null;
 }
 
+// Standing instructions for agents on this computer, deduplicated across symlinks so a unified AGENTS.md shows once
+// while any split across vendor dotfiles stays visible.
+function readInstructions() {
+  const home = homedir(), seen = new Set(), files = [];
+  const candidates = [
+    join(home, '.agents', 'AGENTS.md'),
+    join(root, 'prompt.md'),
+    join(process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'CLAUDE.md'),
+    join(home, '.codex', 'AGENTS.md'),
+    join(home, '.gemini', 'config', 'AGENTS.md'),
+  ];
+  for (const p of candidates) {
+    try {
+      const real = realpathSync(p);
+      if (seen.has(real)) continue;
+      const text = readFileSync(real, 'utf8').trim();
+      if (!text) continue;
+      seen.add(real);
+      files.push({ path: p.startsWith(home + sep) ? '~' + p.slice(home.length) : p, text });
+    } catch {}
+  }
+  return files;
+}
+
 // Every thread's summary (meta.json, kept by its thread process), newest activity first.
 // Busy in its summary with no live process: it was interrupted (a restart, a crash).
 async function threads() {
@@ -295,6 +319,7 @@ const http = createServer(async (req, res) => {
       const file = join(root, 'app', basename(path));
       return existsSync(file) ? sendFile(req, res, file, 'sandbox') : json(res, 404, { error: 'no app published' });
     }
+    if (path === '/instructions' && req.method === 'GET') return json(res, 200, { files: readInstructions() });
     if (path === '/pair' && req.method === 'GET') return json(res, 200, { ...(await tailscaleServe()), port: PORT });
     if (path === '/voice' && req.method === 'GET') return json(res, 200, { available: Boolean(await voice()) });
     if (path === '/transcribe' && req.method === 'POST') {

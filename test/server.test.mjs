@@ -302,3 +302,10 @@ test('apps: the person\'s own list and icons from the data folder; a program sta
   assert.equal((await launch('Mail')).status, 400);
   assert.equal((await launch('rm')).status, 400);
 });
+
+test('Settings, Instructions: requires the secret and returns standing instruction files', async () => {
+  assert.equal((await fetch(`http://${base}/instructions`)).status, 401);
+  writeFileSync(join(home, 'prompt.md'), 'Always be brief.');
+  const { files } = await fetch(`http://${base}/instructions`, { headers: auth }).then(r => r.json());
+  assert.ok(Array.isArray(files) && files.some(f => f.text === 'Always be brief.'));
+});
