@@ -141,3 +141,10 @@ test('antigravity: signed in or not from its usage; sign-in gives Google\'s link
   child.kill();
   await assert.rejects(flow, /no sign-in link/);
 });
+
+test('antigravity: signOut clears cached plan and calls ACP logout', async () => {
+  const { signOut } = await import('../harness/antigravity.mjs');
+  const asked = [];
+  await signOut({ server: () => ({ request: async m => { asked.push(m); return {}; }, close: () => asked.push('closed') }) });
+  assert.deepEqual(asked, ['initialize', 'logout', 'closed']);
+});

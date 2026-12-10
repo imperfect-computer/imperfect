@@ -546,8 +546,10 @@ function fit() {
   const t = $('text');
   t.style.height = 'auto';
   t.style.height = `${Math.min(t.scrollHeight, innerHeight * 0.4)}px`;
-  $('send').hidden = !t.value.trim() && !attachments.length;
-  $('mic').hidden = !canRecord || !$('send').hidden; // typing: the send button takes the voice button's place (his word, 5 Dec)
+  const ready = Boolean(t.value.trim() || attachments.length);
+  $('send').disabled = !ready;
+  $('composer').classList.toggle('ready', ready);
+  $('mic').hidden = !canRecord;
 }
 $('text').addEventListener('input', () => { fit(); saveDraft(); });
 // The input bar floats over the thread: the thread keeps the island's height free at its end, and stays at its end

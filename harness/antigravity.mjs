@@ -22,7 +22,28 @@ export function signedIn(out) {
   try { a = JSON.parse(out); } catch { return { signedIn: /sign in|log ?in|authenticat/i.test(out) ? false : null, plan: null }; }
   return { signedIn: true, plan: planOf(a) };
 }
-export async function account() { return signedIn(await cli(['usage', '--json'])); }
+let cachedPlan = null;
+async function fetchPlan(server = acpServer('Antigravity', 'agy', ['acp', '--disable-telemetry'])) {
+  let s, timer;
+  try {
+    s = server({ onMessage: () => {}, onExit: () => {} });
+    return await Promise.race([
+      (async () => {
+        await s.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+        const r = await s.request('session/new', { cwd: '/tmp', mcpServers: [] });
+        return r?._meta?.antigravity?.tier?.name ?? null;
+      })(),
+      new Promise(r => { timer = setTimeout(() => r(null), 6000); timer.unref?.(); }),
+    ]);
+  } catch { return null; }
+  finally { clearTimeout(timer); s?.close(); }
+}
+export async function account({ server } = {}) {
+  const res = signedIn(await cli(['usage', '--json']));
+  if (!res.signedIn) { cachedPlan = null; return res; }
+  if (!res.plan) res.plan = cachedPlan ||= await fetchPlan(server);
+  return res;
+}
 
 // What `agy usage --json` reports: per-group 5-hour and weekly buckets, each with remaining_fraction and reset_time.
 const windowLabel = (w, name) => w === '5h' ? '5 hours' : w === 'weekly' ? 'Week' : String(w || name || 'Limit');
@@ -48,6 +69,7 @@ export function antigravityUsage(raw, fallbackPlan = null) {
 }
 // Out: its ACP server's own logout.
 export async function signOut({ server = acpServer('Antigravity', 'agy', ['acp']) } = {}) {
+  cachedPlan = null;
   const s = server({ onMessage: () => {}, onExit: () => {} });
   try { await s.request('initialize', { protocolVersion: 1, clientCapabilities: {} }); await s.request('logout', {}); } finally { s.close(); }
 }
@@ -94,6 +116,7 @@ function makeHarness(fetchUsage) {
       append: [openingPrompt(), RECONCILE, personInstructions(instructionFiles(aboveGitRoot(cwd), ['AGENTS.md', 'GEMINI.md']))].filter(Boolean).join('\n\n') } } } }),
     opened(r, ctx, emit) {
       ctx.plan = r?._meta?.antigravity?.tier?.name ?? null;
+      if (ctx.plan) cachedPlan = ctx.plan;
       pollUsage(ctx, emit, fetchUsage);
     },
     afterTurn(ctx, emit) { pollUsage(ctx, emit, fetchUsage); },

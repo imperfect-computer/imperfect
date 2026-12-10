@@ -201,8 +201,8 @@ a { color: var(--accent-mark); }
 .shown .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* What he presses: the pink, lit from above; a lone button is a capsule. */
 .shown .open, .fill, .pair button:not(.link), .ghost, .wide { min-height: var(--control); padding: 0 20px; border-radius: var(--r-pill); font-weight: 500; }
-:is(.shown .open, .fill, .pair button:not(.link), .option.chosen, .blocker .option, .mic, .answer-line .go) { background: var(--accent-fill); color: var(--accent-ink); box-shadow: var(--accent-edge); opacity: 1; }
-:is(.shown .open, .go, .fill, .option, .mic, .pair button:not(.link)):active { background: var(--accent-press); color: var(--accent-ink); }
+:is(.shown .open, .fill, .pair button:not(.link), .option.chosen, .blocker .option, .mic, .answer-line .go, #composer.ready .send) { background: var(--accent-fill); color: var(--accent-ink); box-shadow: var(--accent-edge); opacity: 1; }
+:is(.shown .open, .go, .fill, .option, .mic, .pair button:not(.link), #composer.ready .send):active { background: var(--accent-press); color: var(--accent-ink); }
 
 /* A question, answerable in place; a blocker, with Carry on. Its answer line sits the bar's inset from the card's
    edge, so its capsules run parallel to the card's corners. */
@@ -268,13 +268,18 @@ a { color: var(--accent-mark); }
 .tray-item .chip { display: block; margin: 0; max-width: 180px; height: 64px; line-height: 56px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tray-item .close { position: absolute; top: -12px; right: -12px; width: 32px; height: 32px; background: var(--ground); box-shadow: var(--frost-shadow); }
 .tray-item .close::before { width: 16px; height: 16px; }
-/* The input bar: plus, words and mic on one centre line; the mic and plus sit the bar's inset from its ends, top and
-   bottom, and their circles run parallel to its ends. Both marks draw 14 px of ink. */
+/* The input bar: plus, words, mic and send on one bar; aligned to the bottom so multi-line text grows upward while the
+   end circles stay concentric with the bar's corners. Empty: mic carries the pink; ready to send: send takes the pink
+   and mic steps back to neutral fill, with no layout shift. */
 #composer, #recorder { display: flex; align-items: center; gap: 4px; padding: var(--inset); border-radius: var(--r-surface); }
-#text { flex: 1; min-width: 0; min-height: var(--control); max-height: 40vh; padding: 11px 4px; border: 0; background: transparent; resize: none; outline: none; font-size: 16px; line-height: 22px; }
+#composer { align-items: flex-end; }
+#text { flex: 1; min-width: 0; min-height: var(--control); max-height: 40vh; padding: 11px 6px; border: 0; background: transparent; resize: none; outline: none; font-size: 16px; line-height: 22px; }
 #text::placeholder { color: var(--muted); }
 #attach::before { width: 24px; height: 24px; }
-.send { background: var(--fill-2); }
+.send { background: var(--fill); }
+.send:disabled { opacity: 0.4; }
+#composer.ready .mic { background: var(--fill-2); color: var(--ink); box-shadow: none; }
+#composer.ready .mic:active { background: var(--sep-strong); color: var(--ink); }
 .mic::before { width: 20px; height: 20px; }
 .answer-line .mic-icon { background: var(--fill-2); }
 /* A short word that something failed: floats above the island, so the bar keeps its height. */
