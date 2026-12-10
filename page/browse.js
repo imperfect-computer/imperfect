@@ -13,7 +13,15 @@ function hand(a) {
       if (n.nodeType === 3) { const t = line(n.textContent); if (t) out.push(t); return; }
       if (n.nodeType !== 1 || /^(script|style|noscript|template|head|svg)$/i.test(n.tagName)) return;
       const css = getComputedStyle(n);
-      if (css.display === 'none' || n.hidden || n.getAttribute('aria-hidden') === 'true') return;
+      if (css.display === 'none' || n.hidden) return;
+      if (n.getAttribute('aria-hidden') === 'true') {
+        for (const m of n.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog[open]')) {
+          if (m.parentElement?.closest('[role="dialog"],[aria-modal="true"],dialog[open]')) continue;
+          const mr = m.getBoundingClientRect();
+          if (mr.width || mr.height) walk(m);
+        }
+        return;
+      }
       const block = !/^inline/.test(css.display);
       if (block) out.push('\n');
       if (/^H[1-6]$/.test(n.tagName)) out.push('#'.repeat(n.tagName[1])); // headings marked, as in markdown
