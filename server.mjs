@@ -195,7 +195,7 @@ function sendFile(req, res, path, policy = 'sandbox', name = null) {
 }
 
 // The agent's browser: a request is handed to one window and waited for: the kind he named (`window`:
-// desk or phone), newest of that kind; else the shell window he pressed or typed in last, else the newest.
+// desk or phone), else desk when any desk window is open, else phone; within a kind, the one used last, else newest.
 // Nothing is kept but the requests in flight.
 const BROWSE_MS = Number(process.env.IMPERFECT_BROWSE_MS) || 45_000;
 const shells = new Map(); // a shell window's send -> {kind: desk|phone, used, since}: when he last used it, the order it came in
@@ -203,7 +203,7 @@ let hellos = 0;
 const browsing = new Map(); // request id -> {to, done}
 function browse({ window: kind, ...action }) {
   if (kind !== undefined && !['desk', 'phone'].includes(kind)) return Promise.resolve({ status: 400, error: 'window is desk or phone' });
-  const [to] = [...shells].filter(([, s]) => !kind || s.kind === kind).sort(([, a], [, b]) => (kind ? 0 : b.used - a.used) || b.since - a.since)[0] ?? [];
+  const [to] = [...shells].filter(([, s]) => !kind || s.kind === kind).sort(([, a], [, b]) => (b.kind === 'desk') - (a.kind === 'desk') || b.used - a.used || b.since - a.since)[0] ?? [];
   if (!to) return Promise.resolve({ status: 503, error: kind ? `No ${kind} window of imperfect with a browser is open: the ${kind === 'desk' ? 'desk' : 'phone'} app must be open.` : 'No imperfect window with a browser is open: the desk app or the phone app must be open.' });
   const id = randomUUID();
   return new Promise(resolve => {
