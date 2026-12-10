@@ -2,6 +2,7 @@
 
 One place for your coding agents (Claude Code, Codex, Grok Build, Antigravity), on your own computer, from your desk and
 your phone. A small server runs each conversation as a thread; a page shows them. No account, no cloud of ours.
+Website: [imperfect.computer](https://imperfect.computer).
 
 ## Install
 
