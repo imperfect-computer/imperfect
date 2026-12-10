@@ -31,8 +31,8 @@ systemd user unit), and prints your local link (`http://127.0.0.1:5070/#<secret>
    **Settings → Pair your phone** automatically picks up that private HTTPS address and builds your pairing link.
    - **Android:** download [`imperfect-android.apk`](https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk)
      on your phone, install it (allow installing from your browser once), and paste your pairing link.
-   - **iPhone:** open your pairing link in Safari and tap **Share → Add to Home Screen** (it launches full-screen;
-     Apple developers interested in building the native Swift shell can check [shell/ios/README.md](shell/ios/README.md)).
+   - **iPhone:** the native iOS app is not built yet (see [shell/ios/README.md](shell/ios/README.md) if you want to help
+     build it); you can open your pairing link in Safari in the meantime.
 
 ## How it is laid out
 

@@ -925,7 +925,7 @@ function drawPair(wrap, info) {
       pairOf(showLink, copyOf(link, 'Copy local link')));
   }
   parts.push(pairOf(apk),
-    h('p', 'hint', 'Android: download the APK on your phone, allow installing from your browser once, then paste the pairing link. iPhone: open the pairing link in Safari and tap Share → Add to Home Screen (native Swift spec is in shell/ios/README.md).'));
+    h('p', 'hint', 'Android: download the APK on your phone, allow installing from your browser once, then paste the pairing link. iPhone: native app is not built yet (see shell/ios/README.md to build it); open the link in your browser in the meantime.'));
   wrap.replaceChildren(...parts);
 }
 
@@ -1028,7 +1028,7 @@ const WELCOME_PROMPT = [
   '1. Write a clean, minimal single-file HTML welcome card in its own folder (~/.imperfect/v2/welcome/index.html) summarizing the four things they can do here—talk or type, inspect work you `show`, answer `ask` cards on the dashboard, and watch you work the built-in browser—and call `show` on it so they can press Open.',
   '2. Call `ask` once with tappable options for what they want you to set up next (do not install or change anything until they choose):',
   '   - Set up local voice (download https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2 into ~/.imperfect/models/parakeet-tdt-0.6b-v2-int8 and ensure ffmpeg is installed; voice turns on immediately with no restart)',
-  '   - Pair my phone (check `tailscale status` & `tailscale serve status`; offer to run `tailscale serve --bg http://127.0.0.1:5070` so the computer has a private HTTPS address; for Android give them https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk to sideload + the pairing link from Settings; for iPhone have them open the pairing link in Safari → Add to Home Screen, and point Apple devs to ~/imperfect/shell/ios/README.md for the native Swift shell)',
+  '   - Pair my phone (check `tailscale status` & `tailscale serve status`; offer to run `tailscale serve --bg http://127.0.0.1:5070` so the computer has a private HTTPS address; for Android give them https://github.com/imperfect-computer/imperfect/releases/latest/download/imperfect-android.apk to install + the pairing link from Settings; for iPhone let them know the native Swift app is not built yet—point Apple devs to ~/imperfect/shell/ios/README.md—and they can open the link in Safari in the meantime)',
   '   - Open the desk app (walk them through `cd ~/imperfect/shell/desk && npm install && npm start`)',
   '   - Install the other agents (help install Claude Code, Codex, Grok Build, or Antigravity so they can sign in under Settings → Harnesses)',
   '   - Skip setup — let\'s build something',
