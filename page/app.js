@@ -937,7 +937,8 @@ function windowSettings() {
   const box = h('div'), body = h('div', 'sheet-body settings'), again = h('button', 'link', 'Open the sign-in screen');
   again.onclick = () => { closePanel(); welcome(true); };
   const voiceVal = h('span', 'value', state.voice == null ? 'Not known while offline' : state.voice ? 'Installed' : 'Not installed (ask an agent to set up voice)');
-  const instBox = h('div', null, h('p', 'hint', 'Loading…'));
+  const instBox = h('div');
+  instBox.append(h('p', 'hint', 'Loading…'));
   body.append(
     h('h3', null, 'Harnesses'), box, again,
     h('h3', null, 'Look'), field('Corners', seg('corners', 'rounded', [['rounded', 'Rounded'], ['square', 'Square']], corners)),
@@ -956,7 +957,11 @@ function windowSettings() {
     if (!d || !instBox.isConnected) return;
     const files = d.files ?? [];
     if (!files.length) return instBox.replaceChildren(h('p', 'hint', 'No global AGENTS.md yet. Ask an agent to create ~/.agents/AGENTS.md.'));
-    instBox.replaceChildren(...files.map(f => h('details', 'instructions', h('summary', null, f.path), h('pre', null, f.text))));
+    instBox.replaceChildren(...files.map(f => {
+      const el = h('details', 'instructions');
+      el.append(h('summary', null, f.path), h('pre', null, f.text));
+      return el;
+    }));
   });
   fetch('/pair', { headers: auth }).then(r => r.ok ? r.json() : null, () => null).then(d => { if (d && pairBox.isConnected) drawPair(pairBox, d); });
   fetch('/voice', { headers: auth }).then(r => r.ok ? r.json() : null, () => null).then(d => {
