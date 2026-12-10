@@ -28,12 +28,12 @@ const mask = text => SHAPES.reduce((out, shape) => out.replace(shape, '[redacted
 
 const stamp = t => t ? new Date(t).toLocaleString('sv').slice(0, 16) : '';
 const short = (text, n = 600) => { text = mask(text); return text.length > n ? text.slice(0, n) + '…' : text; };
-const his = e => e.type === 'prompt' && e.from !== 'limit' && e.from !== 'agent';
+const his = e => e.type === 'prompt' && !['limit', 'agent', 'welcome'].includes(e.from);
 const shownLabel = e => [e.title, e.path ?? e.url].filter(Boolean).join(' — ');
 
 // Ground-truth events as { who, person, text } (null for tool steps, thinking, housekeeping).
 function entryOf(e) {
-  if (e.type === 'prompt' && e.from !== 'limit') {
+  if (e.type === 'prompt' && e.from !== 'limit' && e.from !== 'welcome') {
     const text = (e.blocks ?? []).map(b => b.text ?? (b.path ? `[${b.type}: ${b.path}]` : `[${b.type}]`)).join('\n').trim();
     return text ? { who: e.from === 'agent' ? 'agent' : e.from === 'answer' ? 'answer' : 'person', person: his(e), text } : null;
   }

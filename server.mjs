@@ -75,8 +75,12 @@ const paired = given => same(given, secret);
 const authorized = req => paired(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1])
   || paired(/(?:^|;\s*)imperfect=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]);
 
-// Voice is an optional part: without its package or model it answers 501.
-const voice = await import('./voice/transcribe.mjs').then(m => m.available() ? m : null).catch(() => null);
+// Voice is optional and checked live: once an agent installs the model and ffmpeg, it works without a restart.
+let voiceMod = null;
+async function voice() {
+  voiceMod ??= await import('./voice/transcribe.mjs').catch(() => null);
+  return voiceMod?.available() ? voiceMod : null;
+}
 
 // Every thread's summary (meta.json, kept by its thread process), newest activity first.
 // Busy in its summary with no live process: it was interrupted (a restart, a crash).
@@ -138,6 +142,7 @@ async function shownBeside(path) {
   const parts = decodeURIComponent(rest).split('/');
   if (parts.some(p => p.startsWith('.'))) return null; // nothing hidden beside it (.git, .env)
   const dir = realpathSync(dirname(event.path)), file = resolve(dir, ...parts);
+  if (file === secretFile) return null;
   return file.startsWith(dir + sep) && existsSync(file) && realpathSync(file).startsWith(dir + sep) && statSync(file).isFile() ? file : null;
 }
 
@@ -276,9 +281,11 @@ const http = createServer(async (req, res) => {
       const file = join(root, 'app', basename(path));
       return existsSync(file) ? sendFile(req, res, file, 'sandbox') : json(res, 404, { error: 'no app published' });
     }
+    if (path === '/voice' && req.method === 'GET') return json(res, 200, { available: Boolean(await voice()) });
     if (path === '/transcribe' && req.method === 'POST') {
-      if (!voice) return json(res, 501, { error: 'voice is not installed on this computer (sherpa-onnx-node, ffmpeg and the model in ~/.imperfect/models)' });
-      return json(res, 200, await voice.hear(req));
+      const v = await voice();
+      if (!v) return json(res, 501, { error: 'voice is not installed on this computer (sherpa-onnx-node, ffmpeg and the model in ~/.imperfect/models)' });
+      return json(res, 200, await v.hear(req));
     }
     res.writeHead(404).end();
   } catch (e) { if (!res.headersSent) json(res, 500, { error: e.message }); else res.destroy(); }
@@ -319,7 +326,7 @@ function window(ws) {
       if (msg?.op !== 'hello' || !paired(msg.secret)) return ws.close(4001, 'hello');
       hello = true; clearTimeout(shut); windows.add(send);
       if (msg.shell) shells.set(send, { kind: msg.shell === 'phone' ? 'phone' : 'desk', used: 0, since: ++hellos }); // a shell's web view: it can carry the agent's browser
-      return send({ op: 'hello', voice: Boolean(voice), version, harnesses: detected });
+      return send({ op: 'hello', voice: Boolean(await voice()), version, harnesses: detected });
     }
     if (!msg) return send({ op: 'error', message: 'bad json' });
     if (msg.op === 'used') { if (shells.has(send)) shells.get(send).used = Date.now(); return; }
@@ -366,4 +373,4 @@ http.on('upgrade', (req, sock, head) => {
   if (new URL(req.url, 'http://x').pathname !== '/ws') { sock.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
   wss.handleUpgrade(req, sock, head, ws => window(ws));
 });
-http.listen(PORT, '127.0.0.1', () => console.log(`imperfect v2 on http://127.0.0.1:${http.address().port}/ (open it with #<secret>, the secret is in ${secretFile}); voice ${voice ? 'on' : 'off'}`));
+http.listen(PORT, '127.0.0.1', async () => console.log(`imperfect v2 on http://127.0.0.1:${http.address().port}/ (open it with #<secret>, the secret is in ${secretFile}); voice ${await voice() ? 'on' : 'off'}`));

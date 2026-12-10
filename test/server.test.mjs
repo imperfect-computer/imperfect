@@ -116,7 +116,9 @@ test('a shown file is saved under its own name: inline when shown, safely encode
   assert.equal(await zip.text(), 'zip');
 });
 
-test('voice without its model answers 501', async () => {
+test('voice without its model answers 501 and /voice reports unavailable', async () => {
+  assert.equal((await fetch(`http://${base}/voice`)).status, 401);
+  assert.deepEqual(await fetch(`http://${base}/voice`, { headers: auth }).then(r => r.json()), { available: false });
   assert.equal((await fetch(`http://${base}/transcribe`, { method: 'POST', body: 'x', headers: auth })).status, 501);
 });
 

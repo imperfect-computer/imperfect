@@ -213,7 +213,13 @@ function drawDash() {
   $('show-away').hidden = !away.length;
   $('show-away').textContent = state.showAway ? 'Hide earlier' : `Earlier · ${away.length}`;
   drawWaiting();
-  $('invite').hidden = Boolean(busy.length || shelf.length);
+  const empty = !busy.length && !shelf.length;
+  $('invite').hidden = !empty;
+  if (empty && !away.length && state.harnesses?.length && !$('invite').querySelector('.welcome-go')) {
+    const start = h('button', 'link welcome-go', 'Start guided setup');
+    start.onclick = () => startWelcome(state.harnesses[0]);
+    $('invite').append(' ', start);
+  }
 }
 $('show-away').onclick = () => { state.showAway = !state.showAway; drawDash(); };
 
@@ -522,6 +528,7 @@ function drawPending() {
       if (o.state !== 'waiting') act(o.state === 'failed' ? 'Retry' : 'Send again', () => { o.state = 'waiting'; save(); drawPending(); deliver(o); });
       act(o.state === 'failed' && o.voice ? 'Discard' : 'Cancel', () => { outbox = outbox.filter(x => x !== o); save(); drawPending(); });
     }
+    if (o.from === 'welcome') return h('p', 'sys', o.state === 'failed' ? o.error : 'Starting your welcome thread…');
     const files = o.files.map(f => ({ name: f.name, image: f.image, src: f.url ?? (f.path ? `/file?thread=${o.thread}&upload=${encodeURIComponent(f.path.split('/').pop())}` : '') }));
     const el = mine(o.text || (o.voice ? 'Voice message' : ''), files, { lightbox: () => {} }, note);
     el.classList.add('pending', o.state);
@@ -597,8 +604,13 @@ $('composer').onsubmit = e => { e.preventDefault(); submit(); };
 
 // The mic: where the words go is bound now, before the permission prompt. While the
 // microphone is readied the pressed button turns; pressed again, it lets go.
-function listen(deliver, button) {
+async function listen(deliver, button) {
   if (readying()) return stopRecording(true);
+  if (state.voice === false) {
+    const ok = await fetch('/voice', { headers: auth }).then(r => r.ok ? r.json() : null, () => null).then(d => Boolean(d?.available));
+    if (!ok) return flash('Local voice is not set up yet. Ask any agent to set up voice (downloads a ~480 MB offline speech model).');
+    state.voice = true;
+  }
   startRecording(deliver, button).catch(e => flash(e.message));
 }
 $('mic').onclick = () => {
@@ -898,12 +910,13 @@ function windowSettings() {
   pair.append(showLink, copy);
   const box = h('div'), body = h('div', 'sheet-body settings'), again = h('button', 'link', 'Open the sign-in screen');
   again.onclick = () => { closePanel(); welcome(true); };
+  const voiceVal = h('span', 'value', state.voice == null ? 'Not known while offline' : state.voice ? 'Installed' : 'Not installed (ask an agent to set up voice)');
   body.append(
     h('h3', null, 'Harnesses'), box, again,
     h('h3', null, 'Look'), field('Corners', seg('corners', 'rounded', [['rounded', 'Rounded'], ['square', 'Square']], corners)),
     h('h3', null, 'Pair another device'), h('p', 'hint', 'Open this link on the other device. Anyone with it can use imperfect.'), pair,
     h('h3', null, 'This computer'),
-    field('Voice', h('span', 'value', state.voice == null ? 'Not known while offline' : state.voice ? 'Installed' : 'Not installed')),
+    field('Voice', voiceVal),
     field('Version', h('span', 'value', state.version?.slice(0, 7) ?? 'Not known while offline')),
     // The phone app's own build, so a stale one is plain (4 Dec); an app from before this says nothing of itself.
     ...(shell?.kind === 'android' ? [h('h3', null, 'This phone'), field('App', h('span', 'value', shell.version ?? 'older than 2.0.4856'))] : []));
@@ -911,6 +924,11 @@ function windowSettings() {
   fill(body, { name: 'Settings' });
   box.append(h('p', 'hint', 'Asking them…'));
   harnesses(box);
+  fetch('/voice', { headers: auth }).then(r => r.ok ? r.json() : null, () => null).then(d => {
+    if (!d || !voiceVal.isConnected) return;
+    state.voice = Boolean(d.available);
+    voiceVal.textContent = state.voice ? 'Installed' : 'Not installed (ask an agent to set up voice)';
+  });
 }
 // Harnesses (his word, 4 Dec): each one signed in or not, and its own sign-in started here: its link, and its code to
 // type there or a field for the code its page shows. imperfect never sees a password or a token.
@@ -974,6 +992,28 @@ function harnessRow(box, x) {
   }
   return row;
 }
+// First-run onboarding: once they sign in to one agent, that agent welcomes them inside their first thread
+// and offers to set up the rest of the system (local voice, desk app, phone pairing, other harnesses).
+const WELCOME_PROMPT = [
+  'This person just installed imperfect and signed you in as their first agent. Welcome them briefly and plainly (3–4 short sentences): what imperfect is (their own local workspace for coding agents, using their own subscriptions, keeping verbatim ground truth on their own machine—no cloud, no lock-in) and their role (speak or type what they want, answer decisions, steer; the agents build, organize, and check their own work).',
+  'Show how imperfect works by actually using it:',
+  '1. Write a clean, minimal single-file HTML welcome card in its own folder (~/.imperfect/v2/welcome/index.html) summarizing the four things they can do here—talk or type, inspect work you `show`, answer `ask` cards on the dashboard, and watch you work the built-in browser—and call `show` on it so they can press Open.',
+  '2. Call `ask` once with tappable options for what they want you to set up next (do not install or change anything until they choose):',
+  '   - Set up local voice (download https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2 into ~/.imperfect/models/parakeet-tdt-0.6b-v2-int8 and ensure ffmpeg is installed; voice turns on immediately with no restart)',
+  '   - Open the desk app or pair a phone (walk them through ~/imperfect/shell/desk or private HTTPS/Tailscale + Settings → Pair another device)',
+  '   - Install the other agents (help install Claude Code, Codex, Grok Build, or Antigravity so they can sign in under Settings → Harnesses)',
+  '   - Skip setup — let\'s build something',
+  'Keep it warm, short, and practical—no lecture.',
+].join('\n');
+
+function startWelcome(harness) {
+  if (!harness) return;
+  openFresh(harness);
+  const ref = rid();
+  state.view.ref = ref;
+  queue({ ref, thread: null, harness, pick: { title: 'Welcome to imperfect' }, text: WELCOME_PROMPT, from: 'welcome', files: [], state: 'waiting', at: Date.now() });
+}
+
 // The first screen (his word, 9 Dec): with no harness signed in (a fresh install), the window opens on signing in to
 // them, the same rows as Settings, kept up to date; Continue once one is. Settings brings it back. A harness whose state
 // is not known does not bring it up by itself.
@@ -981,12 +1021,16 @@ async function welcome(asked) {
   const list = await fetch('/harnesses', { headers: auth }).then(r => r.ok ? r.json() : null, () => null);
   if (!asked && (!list || list.some(x => x.signedIn !== false && x.installed))) return;
   const box = h('div'), go = h('button', 'fill wide', 'Continue');
+  let signed = [];
   box.watch = true;
-  box.onlist = l => { go.disabled = !l?.some(x => x.signedIn); };
-  go.onclick = () => { clearTimeout(box.again); $('welcome').replaceChildren(); $('welcome').hidden = true; $('app').classList.remove('welcome'); };
+  box.onlist = l => { signed = (l ?? []).filter(x => x.signedIn); go.disabled = !signed.length; };
+  go.onclick = () => {
+    clearTimeout(box.again); $('welcome').replaceChildren(); $('welcome').hidden = true; $('app').classList.remove('welcome');
+    if (!asked && !state.threads.length && signed.length) startWelcome(signed[0].id);
+  };
   const col = h('div', 'settings');
   col.append(h('h1', null, 'Sign in to your agents'),
-    h('p', 'hint', 'imperfect works through the coding agents on this computer, each with your own subscription. Sign in to at least one; each does it on its own page, and imperfect never sees a password or a token.'),
+    h('p', 'hint', 'imperfect works through the coding agents on this computer, each with your own subscription. Sign in to at least one—that agent will welcome you and can set up local voice, the desk app, phone pairing, and the rest. imperfect never sees a password or a token.'),
     box, go, h('p', 'hint', 'Settings, Harnesses brings this back.'));
   $('welcome').replaceChildren(col);
   $('welcome').hidden = false;

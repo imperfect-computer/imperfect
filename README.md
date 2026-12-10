@@ -20,7 +20,10 @@ systemd user unit), and prints your local link (`http://127.0.0.1:5070/#<secret>
    [Codex](https://github.com/openai/codex), [Grok Build](https://x.ai/cli), or
    [Antigravity](https://antigravity.google/docs/getting-started/) (driven unmodified over the Agent Client Protocol)—and
    sign in right from that screen (or later from **Settings → Harnesses**). imperfect never sees or stores your credentials.
-3. To reach imperfect from your phone or another computer, expose `127.0.0.1:5070` over HTTPS on your own private
+3. Press **Continue** and that first agent opens a **Welcome to imperfect** thread to show how `show` and `ask` work
+   and offer to set up the rest for you—including optional offline speech-to-text (downloads the ~480 MB Parakeet model
+   into `~/.imperfect/models/`, turns on immediately with no restart), the desk app, phone pairing, or the other agents.
+4. To reach imperfect from your phone or another computer, expose `127.0.0.1:5070` over HTTPS on your own private
    network (e.g. Tailscale Serve) and open the pairing link from **Settings → Pair another device** (or pair the
    [Android app](shell/android/README.md)).
 

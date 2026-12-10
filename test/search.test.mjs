@@ -15,6 +15,7 @@ const now = Date.now(), day = 864e5;
 mkdirSync(join(home, 'threads', 't1'), { recursive: true });
 mkdirSync(join(home, 'record', 'r1'), { recursive: true });
 writeFileSync(join(home, 'threads', 't1', 'log.jsonl'), [
+  { seq: 0, t: now - 2 * 36e5 - 10, type: 'prompt', from: 'welcome', blocks: [{ type: 'text', text: 'internal onboarding prompt' }] },
   { seq: 1, t: now - 2 * 36e5, type: 'prompt', blocks: [{ type: 'text', text: 'Make a sunset poster with sk_live_1234567890abcdef1234' }] },
   { seq: 2, t: now - 2 * 36e5 + 10, type: 'thinking', text: 'secret internal thought' },
   { seq: 3, t: now - 2 * 36e5 + 20, type: 'tool.started', id: 'c1', name: 'Bash', title: 'render' },
@@ -47,7 +48,7 @@ test('search --thread: prints clean ground truth without thinking or tool steps'
   assert.match(out, /Sunset Poster v2/);
   assert.match(out, /Matte finish/);
   assert.match(out, /\[redacted\]/);
-  assert.doesNotMatch(out, /secret internal thought|Bash|render/);
+  assert.doesNotMatch(out, /secret internal thought|Bash|render|internal onboarding prompt/);
 });
 
 test('search --since: streams only recent ground truth chronologically', () => {
