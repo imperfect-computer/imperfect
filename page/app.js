@@ -274,7 +274,7 @@ function drawWaiting() {
       waitingCards.set(q.id, card);
     }
     const card = waitingCards.get(q.id);
-    const label = card.querySelector('.from span');
+    const label = card.querySelector('.from > span:last-child');
     if (label) label.textContent = q.title || 'New thread';
     if (!q.stop) {
       const key = (q.shown ?? []).map(s => s.seq).join(',');
