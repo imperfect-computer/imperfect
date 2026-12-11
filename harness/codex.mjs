@@ -2,7 +2,9 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
-import { aboveGitRoot, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { aboveGitRoot, globalInstructions, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
 
 export const id = 'codex';
 
@@ -171,11 +173,12 @@ export function codexLimits(snapshots, ctx) {
     }
   } catch { return []; }
   ctx.full = limits.filter(l => l.used >= 1 && l.resets).map(l => l.resets);
-  const key = JSON.stringify([limits, plan]);
-  if (!limits.length || key === ctx.limits) return [];
-  ctx.limits = key;
+  const key = JSON.stringify([limits, plan]), now = Date.now();
+  if (!limits.length || (key === ctx.limits && now - (ctx.limitsAt ?? 0) < USAGE_POLL_MS)) return [];
+  ctx.limits = key; ctx.limitsAt = now;
   return [{ type: 'usage', limits, ...(plan ? { plan } : {}) }];
 }
+const USAGE_POLL_MS = Number(process.env.IMPERFECT_USAGE_POLL_MS) || 10 * 60_000;
 
 const toCodex = b => b.type === 'image' ? { type: 'image', url: `data:${b.mimeType};base64,${b.data}` } : { type: 'text', text: String(b.text ?? ''), text_elements: [] };
 
@@ -204,7 +207,10 @@ export function open({ resume, cwd, model, effort, mode = 'auto', mcp, emit, loa
   function thread() {
     return opened ??= (async () => {
       const current = connect();
-      const developerInstructions = [openingPrompt(), personInstructions(instructionFiles(aboveGitRoot(cwd), ['AGENTS.override.md', 'AGENTS.md']))].filter(Boolean).join('\n\n');
+      const developerInstructions = [openingPrompt(), personInstructions([
+        ...globalInstructions({ alreadyRead: [join(homedir(), '.codex', 'AGENTS.override.md'), join(homedir(), '.codex', 'AGENTS.md')] }),
+        ...instructionFiles(aboveGitRoot(cwd), ['AGENTS.override.md', 'AGENTS.md']),
+      ])].filter(Boolean).join('\n\n');
       // The kernel tools; a call may take a day.
       const tools = mcp ? { mcp_servers: { imperfect: { ...mcp, tool_timeout_sec: 24 * 3600, startup_timeout_sec: 30 } } } : {};
       const params = { cwd, ...policy(), config: { features: FEATURES, skills: { bundled: { enabled: false } }, suppress_unstable_features_warning: true, ...tools }, developerInstructions, ...(model ? { model } : {}) };
@@ -225,7 +231,7 @@ export function open({ resume, cwd, model, effort, mode = 'auto', mcp, emit, loa
     // A sub-agent's thread reports through the same app server (v1 :311).
     if (p.threadId && p.threadId !== threadId) return;
     if (msg.method === 'turn/started') turnId = p.turn?.id ?? turnId;
-    if (msg.method === 'turn/completed') { if (turnId && p.turn?.id !== turnId) return; turnId = null; ended = p.turn?.id; }
+    if (msg.method === 'turn/completed') { if (turnId && p.turn?.id !== turnId) return; turnId = null; ended = p.turn?.id; refreshLimits(); }
     for (const e of codexEvents(msg, ctx)) emit(e);
   }
 
@@ -281,11 +287,16 @@ export function open({ resume, cwd, model, effort, mode = 'auto', mcp, emit, loa
     };
   }
 
-  // The limits as they stand, once, so they show before the first turn.
-  connect().request('account/rateLimits/read').then(r => {
-    const byId = r?.rateLimitsByLimitId && typeof r.rateLimitsByLimitId === 'object' ? Object.values(r.rateLimitsByLimitId) : [];
-    for (const e of codexLimits(byId.length ? byId : [r?.rateLimits], ctx)) emit(e);
-  }).catch(() => {});
+  // The limits as they stand: at start, after each turn, and periodically during long turns so they never go stale.
+  function refreshLimits() {
+    connect().request('account/rateLimits/read').then(r => {
+      const byId = r?.rateLimitsByLimitId && typeof r.rateLimitsByLimitId === 'object' ? Object.values(r.rateLimitsByLimitId) : [];
+      for (const e of codexLimits(byId.length ? byId : [r?.rateLimits], ctx)) emit(e);
+    }).catch(() => {});
+  }
+  refreshLimits();
+  const usageTimer = setInterval(() => { if (server && (turnId || sending > 0)) refreshLimits(); }, USAGE_POLL_MS);
+  usageTimer.unref?.();
 
   return {
     prompt(blocks) {
@@ -310,6 +321,6 @@ export function open({ resume, cwd, model, effort, mode = 'auto', mcp, emit, loa
       if (change.mode) mode = change.mode;
     },
     busy: () => Boolean(turnId) || sending > 0 || waiting.size > 0,
-    async close() { const s = server; server = null; s?.close(); },
+    async close() { clearInterval(usageTimer); const s = server; server = null; s?.close(); },
   };
 }

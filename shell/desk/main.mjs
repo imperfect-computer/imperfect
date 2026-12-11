@@ -98,7 +98,7 @@ const look = { backgroundColor: '#BFBDBD', autoHideMenuBar: true, title: 'imperf
 function window() {
   const b = remembered.bounds;
   win = new BrowserWindow({ width: 1280, height: 800, minWidth: 360, minHeight: 400, icon: join(HERE, 'icon.png'), ...look, ...(onScreen(b) ? b : {}),
-    webPreferences: { preload: join(HERE, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: true } });
+    webPreferences: { preload: join(HERE, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: true, backgroundThrottling: false } });
   if (remembered.maximized) win.maximize();
   let soon;
   for (const e of ['resize', 'move']) win.on(e, () => { clearTimeout(soon); soon = setTimeout(remember, 500); });
@@ -152,7 +152,7 @@ app.on('web-contents-created', (_, contents) => {
   contents.on('will-attach-webview', (e, prefs, params) => {
     delete prefs.preload; delete prefs.preloadURL;
     Object.assign(prefs, { nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
-      contextIsolation: true, sandbox: true, webviewTag: false, partition: WEB });
+      contextIsolation: true, sandbox: true, webviewTag: false, backgroundThrottling: false, partition: WEB });
     params.partition = WEB;
     if (params.src && params.src !== 'about:blank' && !web(params.src)) e.preventDefault();
   });

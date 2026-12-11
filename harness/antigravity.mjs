@@ -1,8 +1,10 @@
 // Google Antigravity through its own CLI's ACP server, `agy acp`, unmodified. Google's terms allow exactly this
 // (a third-party UI over the Agent Client Protocol); imperfect never touches its sign-in or its tokens.
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { acpServer, mcpServers, openAcp } from './acp.mjs';
-import { aboveGitRoot, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
+import { aboveGitRoot, globalInstructions, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
 
 export const id = 'antigravity';
 
@@ -95,14 +97,15 @@ export function signIn({ start = () => spawn('agy', ['acp', '--login'], { stdio:
 // Antigravity's own built-in tools overlap with imperfect's kernel; keep one mental model.
 const RECONCILE = 'In imperfect, prefer imperfect\'s `ask` and `show` tools over `ask_question`, artifacts, or `update_steps`, and write plain paths instead of `file://` links.';
 
+const USAGE_POLL_MS = Number(process.env.IMPERFECT_USAGE_POLL_MS) || 10 * 60_000;
 function pollUsage(ctx, emit, fetchUsage) {
   if (!fetchUsage) return;
   Promise.resolve().then(fetchUsage).then(out => {
     const { limits, plan } = antigravityUsage(out, ctx.plan);
     if (!limits.length && !plan) return;
-    const key = JSON.stringify([limits, plan]);
-    if (ctx.said === key) return;
-    ctx.said = key;
+    const key = JSON.stringify([limits, plan]), now = Date.now();
+    if (ctx.said === key && now - (ctx.saidAt ?? 0) < USAGE_POLL_MS) return;
+    ctx.said = key; ctx.saidAt = now;
     emit({ type: 'usage', limits, ...(plan ? { plan } : {}) });
   }).catch(() => {});
 }
@@ -113,7 +116,10 @@ function makeHarness(fetchUsage) {
     // The folder, the kernel tools, and imperfect's prompt (with the person's instruction files above the project, which
     // Antigravity does not read itself) appended to its own system prompt.
     session: ({ cwd, mcp }) => ({ cwd, mcpServers: mcpServers(mcp), _meta: { antigravity: { systemPrompt: {
-      append: [openingPrompt(), RECONCILE, personInstructions(instructionFiles(aboveGitRoot(cwd), ['AGENTS.md', 'GEMINI.md']))].filter(Boolean).join('\n\n') } } } }),
+      append: [openingPrompt(), RECONCILE, personInstructions([
+        ...globalInstructions({ alreadyRead: [join(homedir(), '.gemini', 'config', 'AGENTS.md'), join(homedir(), '.gemini', 'GEMINI.md')] }),
+        ...instructionFiles(aboveGitRoot(cwd), ['AGENTS.md', 'GEMINI.md']),
+      ])].filter(Boolean).join('\n\n') } } } }),
     opened(r, ctx, emit) {
       ctx.plan = r?._meta?.antigravity?.tier?.name ?? null;
       if (ctx.plan) cachedPlan = ctx.plan;

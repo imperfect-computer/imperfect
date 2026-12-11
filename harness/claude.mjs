@@ -7,7 +7,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ancestors, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
+import { ancestors, globalInstructions, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
 
 export const id = 'claude';
 
@@ -151,12 +151,13 @@ export function windowName(key) {
 }
 const win = (name, used, resets) => typeof used === 'number' && Number.isFinite(used)
   ? { name, used: Math.round(Math.min(1, Math.max(0, used)) * 1e4) / 1e4, resets: ms(typeof resets === 'string' ? Date.parse(resets) || null : resets) } : null;
-// A usage event when the windows changed since they were last said.
+// A usage event when the windows changed since they were last said (or after a polling interval so the timestamp stays fresh).
+const USAGE_POLL_MS = Number(process.env.IMPERFECT_USAGE_POLL_MS) || 10 * 60_000;
 function said(ctx, limits, plan) {
   if (!limits.length && !plan) return [];
-  const key = JSON.stringify([limits, plan]);
-  if (ctx.said === key) return [];
-  ctx.said = key;
+  const key = JSON.stringify([limits, plan]), now = Date.now();
+  if (ctx.said === key && now - (ctx.saidAt ?? 0) < USAGE_POLL_MS) return [];
+  ctx.said = key; ctx.saidAt = now;
   return [{ type: 'usage', limits, ...(plan ? { plan } : {}) }];
 }
 
@@ -189,15 +190,15 @@ export function open({ resume, cwd, model, effort, fast = null, mode = 'auto', m
   const record = process.env.IMPERFECT_RECORD ? f => appendFileSync(process.env.IMPERFECT_RECORD, JSON.stringify(f) + '\n') : () => {};
   const ctx = { resumed: Boolean(resume) };
   let sessionId = resume ?? null;
-  let q = null, live = null, wake = null, turn = false, state = 'idle';
+  let q = null, live = null, wake = null, turn = false, state = 'idle', usageTimer = null;
   const pending = [];          // user messages Claude Code has not been handed yet
   const background = new Set(); // its background tasks: they keep the thread up
   const waiting = new Map();    // question or permission id -> resolve
   const nudge = () => { const w = wake; wake = null; w?.(); };
 
   const append = [openingPrompt(), personInstructions([
-    ...instructionFiles([process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')], ['CLAUDE.md']),
     // With no setting sources Claude Code reads no CLAUDE.md itself (v1 :347).
+    ...globalInstructions({ also: [join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'CLAUDE.md')] }),
     ...instructionFiles(ancestors(cwd), ['CLAUDE.md', 'AGENTS.md']),
   ])].filter(Boolean).join('\n\n');
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ANTHROPIC_/.test(k)));
@@ -287,6 +288,9 @@ export function open({ resume, cwd, model, effort, fast = null, mode = 'auto', m
       },
     });
     usage(current);
+    clearInterval(usageTimer);
+    usageTimer = setInterval(() => { if (q === current && (turn || background.size > 0)) usage(current); }, USAGE_POLL_MS);
+    usageTimer.unref?.();
     // Nothing is sent until Claude Code is known to bill the subscription.
     Promise.resolve(current.accountInfo?.()).then(a => {
       if (a === undefined || subscription(a)) return check(true);
@@ -301,6 +305,7 @@ export function open({ resume, cwd, model, effort, fast = null, mode = 'auto', m
       let failed = null;
       try { for await (const msg of current) absorb(msg); } catch (e) { failed = e.message; }
       if (q !== current) return;
+      clearInterval(usageTimer); usageTimer = null;
       q = null; own.on = false; state = 'idle'; background.clear();
       if (turn) { turn = false; emit({ type: 'turn.ended', reason: 'error', error: failed ?? 'Claude Code stopped' }); }
     })();
@@ -334,6 +339,6 @@ export function open({ resume, cwd, model, effort, fast = null, mode = 'auto', m
       if (change.mode) { mode = change.mode; q?.setPermissionMode(permission(mode)).catch(() => {}); }
     },
     busy: () => turn || pending.length > 0 || state !== 'idle' || background.size > 0 || waiting.size > 0,
-    async close() { if (live) live.on = false; nudge(); const c = q; q = null; c?.close?.(); },
+    async close() { clearInterval(usageTimer); usageTimer = null; if (live) live.on = false; nudge(); const c = q; q = null; c?.close?.(); },
   };
 }

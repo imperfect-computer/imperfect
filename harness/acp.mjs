@@ -111,7 +111,10 @@ export const mcpServers = mcp => mcp ? [{ name: 'imperfect', command: mcp.comman
 //   autoAllow                   permission requests are answered "allow" by imperfect itself in mode auto
 export function openAcp(h, { resume, cwd, model, effort, mode = 'auto', mcp, emit, server: makeServer = h.server }) {
   const ctx = {}, shape = { started: h.started, more: h.more };
+  const USAGE_POLL_MS = Number(process.env.IMPERFECT_USAGE_POLL_MS) || 10 * 60_000;
   let server = null, sessionId = resume ?? null, opened = null, chain = Promise.resolve(), sending = 0, models = [], set = {};
+  const usageTimer = h.afterTurn ? setInterval(() => { if (sending > 0) h.afterTurn(ctx, emit); }, USAGE_POLL_MS) : null;
+  usageTimer?.unref?.();
   const waiting = new Map(); // question or permission id -> answer(answer); null cancels
 
   function cancel() {
@@ -215,6 +218,6 @@ export function openAcp(h, { resume, cwd, model, effort, mode = 'auto', mcp, emi
       if (change.mode) mode = change.mode;
     },
     busy: () => sending > 0 || waiting.size > 0,
-    async close() { const s = server; server = null; s?.close(); },
+    async close() { clearInterval(usageTimer); const s = server; server = null; s?.close(); },
   };
 }

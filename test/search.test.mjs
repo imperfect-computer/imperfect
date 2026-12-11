@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const home = mkdtempSync(join(tmpdir(), 'imperfect-search-'));
+const fakeUserHome = mkdtempSync(join(tmpdir(), 'imperfect-userhome-'));
 const code = new URL('..', import.meta.url).pathname;
-const run = (...args) => execFileSync(process.execPath, [join(code, 'search.mjs'), ...args], { env: { ...process.env, IMPERFECT_HOME: home }, encoding: 'utf8' });
+const run = (...args) => execFileSync(process.execPath, [join(code, 'search.mjs'), ...args], { env: { ...process.env, IMPERFECT_HOME: home, HOME: fakeUserHome }, encoding: 'utf8' });
 
 const now = Date.now(), day = 864e5;
 mkdirSync(join(home, 'threads', 't1'), { recursive: true });
@@ -71,4 +72,25 @@ test('search --until and --help: bounds a past time window and prints usage', ()
   assert.doesNotMatch(filtered, /threads\/t1/);
   assert.match(run('--help'), /^usage: node search\.mjs/);
   assert.match(run('-h'), /^usage: node search\.mjs/);
+});
+
+test('search: resolves old-machine and tidy-archived paths without altering verbatim text', () => {
+  const older = join(fakeUserHome, 'archive', 'workbench-2026-12-05', 'launch-film');
+  const newer = join(fakeUserHome, 'archive', 'workbench-2026-12-10', 'launch-film');
+  const live = join(fakeUserHome, 'workbench', 'active-proj');
+  mkdirSync(older, { recursive: true });
+  mkdirSync(newer, { recursive: true });
+  mkdirSync(live, { recursive: true });
+  writeFileSync(join(older, 'iphone.glb'), 'old');
+  writeFileSync(join(newer, 'iphone.glb'), 'new');
+  writeFileSync(join(live, 'poster.png'), 'live');
+  mkdirSync(join(home, 'threads', 't2'), { recursive: true });
+  writeFileSync(join(home, 'threads', 't2', 'log.jsonl'), [
+    { seq: 1, t: now - 1000, type: 'shown', path: '/home/olduser/workbench/launch-film/iphone.glb', title: 'Phone model', kind: 'file' },
+    { seq: 2, t: now - 900, type: 'message', role: 'assistant', text: `Missing subfile at ~/workbench/launch-film/deleted.png and live file at ${join(live, 'poster.png')}.` },
+  ].map(e => JSON.stringify(e)).join('\n') + '\n');
+  const out = run('--thread', 't2');
+  assert.match(out, new RegExp(`/home/olduser/workbench/launch-film/iphone\\.glb \\[now: ${newer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/iphone\\.glb\\]`));
+  assert.match(out, new RegExp(`~/workbench/launch-film/deleted\\.png \\[folder now: ${newer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`));
+  assert.doesNotMatch(out, /poster\.png \[now:/);
 });

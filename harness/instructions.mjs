@@ -1,6 +1,8 @@
 // What every harness is told when a thread opens: imperfect's prompt.md and the person's own addition to it
-// ($IMPERFECT_HOME/prompt.md), then the person's instruction files the harness would not read by itself.
-import { existsSync, readFileSync } from 'node:fs';
+// ($IMPERFECT_HOME/prompt.md), then the person's instruction files the harness would not read by itself
+// (including ~/.agents/AGENTS.md when the harness's own global file does not already point to it).
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { code, root } from '../home.mjs';
 
@@ -25,6 +27,25 @@ export function aboveGitRoot(cwd) {
   return dirs.slice(0, at === -1 ? -1 : at);
 }
 
+const real = p => { try { return realpathSync(p); } catch { return null; } };
+
+// The person's unified ~/.agents/AGENTS.md (plus any extra global files a harness does not read itself),
+// skipping anything the harness already reads via its own global dotfile/symlink.
+export function globalInstructions({ alreadyRead = [], also = [] } = {}) {
+  const seen = new Set(alreadyRead.map(real).filter(Boolean));
+  const files = [];
+  for (const path of [join(homedir(), '.agents', 'AGENTS.md'), ...also]) {
+    const r = real(path);
+    if (!r || seen.has(r)) continue;
+    let text;
+    try { text = readFileSync(r, 'utf8').trim(); } catch { continue; }
+    if (!text) continue;
+    seen.add(r);
+    files.push({ path, text });
+  }
+  return files;
+}
+
 // From each folder, the first of `names` it has.
 export function instructionFiles(dirs, names) {
   const files = [];
@@ -38,10 +59,17 @@ export function instructionFiles(dirs, names) {
 }
 
 export function personInstructions(files) {
-  if (!files.length) return '';
+  const seen = new Set(), unique = [];
+  for (const f of files) {
+    const r = real(f.path) ?? f.path;
+    if (seen.has(r)) continue;
+    seen.add(r);
+    unique.push(f);
+  }
+  if (!unique.length) return '';
   return [
     '# The person\'s instructions',
     'The person keeps these instructions for the agents on their computer, in files of their own. Follow them. Where two disagree, the later file, nearer the folder this thread works in, wins.',
-    ...files.map(f => `Contents of ${f.path}:\n\n${f.text}`),
+    ...unique.map(f => `Contents of ${f.path}:\n\n${f.text}`),
   ].join('\n\n');
 }

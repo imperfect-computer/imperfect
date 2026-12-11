@@ -1,8 +1,10 @@
 // Grok Build through `grok agent stdio`: the Agent Client Protocol (JSON-RPC,
 // one message a line, over stdio), with Grok's own additions under _x.ai/.
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { acpEvents, acpServer, mcpServers, openAcp } from './acp.mjs';
-import { aboveGitRoot, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
+import { aboveGitRoot, globalInstructions, instructionFiles, openingPrompt, personInstructions } from './instructions.mjs';
 
 export const id = 'grok';
 
@@ -58,7 +60,10 @@ const grok = {
   // The folder, the kernel tools, whether it asks before acting, and imperfect's prompt with the person's instruction
   // files Grok does not read itself (it reads AGENTS.md and CLAUDE.md from its project root down, and ~/.claude/CLAUDE.md).
   session: ({ cwd, mode, mcp }) => ({ cwd, mcpServers: mcpServers(mcp), _meta: { yoloMode: mode === 'auto',
-    rules: [openingPrompt(), personInstructions(instructionFiles(aboveGitRoot(cwd), ['AGENTS.md', 'CLAUDE.md']))].filter(Boolean).join('\n\n') } }),
+    rules: [openingPrompt(), personInstructions([
+      ...globalInstructions({ alreadyRead: [join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'CLAUDE.md')] }),
+      ...instructionFiles(aboveGitRoot(cwd), ['AGENTS.md', 'CLAUDE.md']),
+    ])].filter(Boolean).join('\n\n') } }),
   // Grok's own question, answered by the question's words.
   asks: {
     '_x.ai/ask_user_question'(params, wait, reply) {

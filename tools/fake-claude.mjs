@@ -11,7 +11,9 @@ export const detect = async () => ({ installed: true });
 const limit = readFileSync(new URL('../test/fixtures/claude.limit.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean);
 const frame = f => ({ session_id: 'fake-session', ...f });
 
+let opens = 0, staleAt = 0;
 function query({ prompt }) {
+  const gen = ++opens;
   async function* play() {
     yield frame({ type: 'system', subtype: 'init', model: 'fake', cwd: '/tmp', claude_code_version: '2.1.335', tools: ['Bash', 'mcp__imperfect__show', 'mcp__imperfect__ask'] });
     for await (const m of prompt) {
@@ -22,6 +24,12 @@ function query({ prompt }) {
         continue;
       }
       if (text.startsWith('signout')) { yield frame({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Invalid API key · Please run /login'], usage: {} }); continue; }
+      // Fails on the existing session; succeeds only after thread.mjs restarts the session fresh.
+      if (text.startsWith('stale-signin') && (!staleAt || gen <= staleAt)) {
+        staleAt = gen;
+        yield frame({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Invalid API key · Please run /login'], usage: {} });
+        continue;
+      }
       // "slow N": N steps a second apart, for a turn that is still going when something else happens (a release).
       if (text.startsWith('slow')) {
         for (let i = 0; i < (Number(text.split(' ')[1]) || 30); i++) {

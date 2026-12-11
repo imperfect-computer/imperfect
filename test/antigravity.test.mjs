@@ -3,9 +3,13 @@
 // Every session, id and word here is invented: no real Antigravity session has been recorded yet.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture } from '../tools/replay.mjs';
 const { open, signedIn, signIn, antigravityUsage } = await import('../harness/antigravity.mjs');
+const { globalInstructions } = await import('../harness/instructions.mjs');
 
 const tick = () => new Promise(r => setImmediate(r));
 const idle = async session => { while (session.busy()) await tick(); await tick(); };
@@ -147,4 +151,62 @@ test('antigravity: signOut clears cached plan and calls ACP logout', async () =>
   const asked = [];
   await signOut({ server: () => ({ request: async m => { asked.push(m); return {}; }, close: () => asked.push('closed') }) });
   assert.deepEqual(asked, ['initialize', 'logout', 'closed']);
+});
+
+test('instructions: ~/.agents/AGENTS.md is delivered without symlinks and deduplicated when symlinked', () => {
+  const prevHome = process.env.HOME;
+  const fake = mkdtempSync(join(tmpdir(), 'imperfect-agents-'));
+  try {
+    process.env.HOME = fake;
+    mkdirSync(join(fake, '.agents'), { recursive: true });
+    mkdirSync(join(fake, '.codex'), { recursive: true });
+    const agentsFile = join(fake, '.agents', 'AGENTS.md');
+    writeFileSync(agentsFile, '# Standing rules\nMove forward via subtraction.\n');
+    // Without a vendor symlink, ~/.agents/AGENTS.md is delivered automatically.
+    const noLink = globalInstructions({ alreadyRead: [join(fake, '.codex', 'AGENTS.md')] });
+    assert.equal(noLink.length, 1);
+    assert.match(noLink[0].text, /Move forward via subtraction/);
+    // With a vendor symlink pointing to the same file, it is skipped (no duplication).
+    symlinkSync(agentsFile, join(fake, '.codex', 'AGENTS.md'));
+    const withLink = globalInstructions({ alreadyRead: [join(fake, '.codex', 'AGENTS.md')] });
+    assert.equal(withLink.length, 0);
+  } finally {
+    process.env.HOME = prevHome;
+  }
+});
+
+test('antigravity: refreshes usage meters mid-turn during long runs', async () => {
+  const prev = process.env.IMPERFECT_USAGE_POLL_MS;
+  process.env.IMPERFECT_USAGE_POLL_MS = '30';
+  let calls = 0, release;
+  const hold = new Promise(r => { release = r; });
+  const events = [];
+  const session = open({
+    cwd: '/tmp',
+    emit: e => events.push(e),
+    usage: async () => {
+      calls++;
+      return JSON.stringify({ command: { data: { groups: [{ name: 'Gemini models', buckets: [{ window: '5h', remaining_fraction: Math.max(0, 1 - calls * 0.1) }] }] } } });
+    },
+    server: () => ({
+      async request(method) {
+        if (method === 'initialize') return {};
+        if (method === 'session/new') return { sessionId: 's-poll' };
+        if (method === 'session/prompt') { await hold; return { stopReason: 'end_turn' }; }
+        return {};
+      },
+      notify() {}, respond() {}, refuse() {}, close() {},
+    }),
+  });
+  try {
+    session.prompt(text('long run'));
+    await new Promise(r => setTimeout(r, 120));
+    const midTurn = events.filter(e => e.type === 'usage');
+    assert.ok(midTurn.length >= 2, `expected mid-turn usage refresh, got ${midTurn.length}`);
+    release();
+    await idle(session);
+  } finally {
+    await session.close();
+    if (prev === undefined) delete process.env.IMPERFECT_USAGE_POLL_MS; else process.env.IMPERFECT_USAGE_POLL_MS = prev;
+  }
 });

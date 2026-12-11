@@ -99,6 +99,12 @@ test('a blocker that needs him: signed out, said in the summary until the next p
   assert.equal(readMeta(id).blocked, null);
 });
 
+test('a stale session that says signed out restarts once and recovers without blocking', async () => {
+  send({ op: 'prompt', blocks: [{ type: 'text', text: 'stale-signin please' }] });
+  await event('message', e => e.text === 'heard: stale-signin please');
+  assert.equal(readMeta(id).blocked, null);
+});
+
 test('put away, then a prompt: back in the list', async () => {
   send({ op: 'set', archived: true });
   await until(() => readMeta(id).archived === true);

@@ -103,6 +103,14 @@ function hand(a) {
     const e = refs[Number(a.ref) - 1], v = e?.isContentEditable ? e.innerText : e?.value;
     return { ok: String(v ?? ''), secret: e?.type === 'password' };
   }
+  if (a.action === 'paint') {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;pointer-events:none;opacity:0.001';
+    document.documentElement.append(d);
+    void d.offsetWidth;
+    requestAnimationFrame(() => d.remove());
+    return { ok: '' };
+  }
   if (a.action === 'key') { keyed(document.activeElement ?? document.body, String(a.key || 'Enter')); return { ok: `Pressed ${a.key || 'Enter'}. ${now()}` }; }
   const el = refs[Number(a.ref) - 1];
   if (!el?.isConnected) return { error: `There is no ref ${a.ref} on this page now: look again.` };
@@ -196,14 +204,24 @@ export function makeBrowser({ $, shell, web, store, send, address, openBrowser, 
   }
 
   // see: what the web view shows, as a picture (PNG, at most 1200 pixels on its longer side), or the part of it that ref
-  // is, scrolled into view. A minimized panel is seen at its full size.
+  // is, scrolled into view. A minimized panel is seen at its full size. Bound capture wait and nudge one repaint if
+  // Chromium stalls (e.g. over a modal or occluded window) rather than hanging until the server times out.
   async function see(a) {
     const f = a.ref == null ? null : await inView({ action: 'frame', ref: a.ref });
     if (f?.error) return f;
     if (f) await pause(300);
     const what = `What the browser shows${f ? ` of [${a.ref}]` : ''}. ${at()}`;
     if (shell.kind === 'electron') {
-      const all = await web.el.capturePage(), { width, height } = all.getSize(), c = { x: 0, y: 0, w: 1, h: 1, ...f?.at };
+      const grab = () => Promise.race([web.el.capturePage().catch(() => null), pause(8000).then(() => null)]);
+      let all = await grab();
+      if (!all || !all.getSize().width || !all.getSize().height) {
+        await inView({ action: 'paint' }).catch(() => {});
+        await pause(200);
+        all = await grab();
+      }
+      if (!all) return { error: 'The desk browser did not return a screenshot in time (a modal or occluded window may be blocking capture).' };
+      const { width, height } = all.getSize(), c = { x: 0, y: 0, w: 1, h: 1, ...f?.at };
+      if (!width || !height) return { error: 'The desk browser returned an empty screenshot.' };
       const x = Math.max(0, Math.round(c.x * width)), y = Math.max(0, Math.round(c.y * height));
       const w = Math.max(1, Math.min(width - x, Math.round(c.w * width))), h = Math.max(1, Math.min(height - y, Math.round(c.h * height))), k = Math.min(1, 1200 / Math.max(w, h));
       const part = all.crop({ x, y, width: w, height: h }).resize({ width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) });
@@ -211,8 +229,12 @@ export function makeBrowser({ $, shell, web, store, send, address, openBrowser, 
     }
     if (!shell.viewShot) return { error: 'This phone app cannot see the page yet: it needs its update.' };
     const id = String(Math.random()).slice(2);
-    const r = JSON.parse(await new Promise(done => { evals.set(id, done); shell.viewShot(id, JSON.stringify(f?.at ?? null)); }) || 'null');
-    return r?.image ? { ok: { text: what, image: r.image } } : { error: r?.error ?? 'The phone did not see the page.' };
+    const raw = await Promise.race([
+      new Promise(done => { evals.set(id, done); shell.viewShot(id, JSON.stringify(f?.at ?? null)); }),
+      pause(15000).then(() => { evals.delete(id); return null; }),
+    ]);
+    const r = JSON.parse(raw || 'null');
+    return r?.image ? { ok: { text: what, image: r.image } } : { error: r?.error ?? 'The phone did not return a screenshot in time.' };
   }
 
   // Loading has settled (or ten seconds passed).

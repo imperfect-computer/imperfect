@@ -151,20 +151,47 @@ function limitWait(e) {
   limit.resets = null;
 }
 
-const session = adapter.open({
-  resume: meta.session ?? null, cwd: meta.cwd, model: meta.model ?? null,
-  effort: meta.effort ?? null, fast: meta.fast ?? null, mode: meta.mode ?? 'auto', emit,
-  mcp: { command: process.execPath, args: [join(code, 'tools', 'mcp.mjs'), id], env: { IMPERFECT_HOME: root } },
-  // The harness says which kernel tools it loaded; a missing one is said plainly.
-  loaded: names => {
-    const missing = ['show', 'ask', 'notify', 'browser'].filter(n => !names.includes(n));
-    if (missing.length) emit({ type: 'notice', level: 'warn', text: `The harness did not load imperfect's ${missing.join(', ')} tool${missing.length > 1 ? 's' : ''}.` });
-  },
-});
+let lastBlocks = null, signinRetried = false, staleSession = false;
+function openSession() {
+  const own = adapter.open({
+    resume: meta.session ?? null, cwd: meta.cwd, model: meta.model ?? null,
+    effort: meta.effort ?? null, fast: meta.fast ?? null, mode: meta.mode ?? 'auto',
+    emit: event => {
+      if (own !== session) return;
+      if (event.type === 'turn.ended' && event.reason === 'done') signinRetried = false;
+      // A process started before sign-in can stay stuck saying "signed out": restart it once and retry before blocking.
+      if (event.type === 'notice' && event.level === 'error' && SIGNED_OUT.test(event.text ?? '') && !signinRetried && lastBlocks) return;
+      if (event.type === 'turn.ended' && event.reason === 'error' && SIGNED_OUT.test(event.error ?? '')) {
+        if (!signinRetried && lastBlocks) {
+          signinRetried = true;
+          const retry = lastBlocks;
+          Promise.resolve(own.close?.()).catch(() => {});
+          session = openSession();
+          session.prompt(retry);
+          return;
+        }
+        staleSession = true;
+        Promise.resolve(own.close?.()).catch(() => {});
+      }
+      emit(event);
+    },
+    mcp: { command: process.execPath, args: [join(code, 'tools', 'mcp.mjs'), id], env: { IMPERFECT_HOME: root } },
+    // The harness says which kernel tools it loaded; a missing one is said plainly.
+    loaded: names => {
+      if (own !== session) return;
+      const missing = ['show', 'ask', 'notify', 'browser'].filter(n => !names.includes(n));
+      if (missing.length) emit({ type: 'notice', level: 'warn', text: `The harness did not load imperfect's ${missing.join(', ')} tool${missing.length > 1 ? 's' : ''}.` });
+    },
+  });
+  return own;
+}
+let session = openSession();
 
 // ref: the window's own name for what it sent, so it knows its words came back.
 // voice: the recording the words were heard from, kept with them.
 function say(blocks, from, files, { ref, voice } = {}) {
+  if (staleSession) { staleSession = false; session = openSession(); }
+  lastBlocks = blocks; signinRetried = false;
   const { queued } = session.prompt(blocks) ?? {};
   const logged = blocks.map(b => b.type === 'image' ? { type: 'image', mimeType: b.mimeType, path: b.path } : b);
   emit({ type: 'prompt', blocks: logged, from: from ?? null, ...(files?.length ? { files } : {}), ...(queued ? { queued: true } : {}),

@@ -671,8 +671,16 @@ function fill(body, { name = '', tab, down, browser = false }) {
 async function openItem(e) {
   const threadId = state.view?.id, name = e.title || (e.path ?? e.url ?? '').split('/').pop();
   const file = e.src ?? `/file?thread=${threadId}&seq=${e.seq}`;
-  // A real address takes the shell's web view; what an agent made keeps its sandboxed frame in every shell.
-  if (e.kind === 'page' && e.url && shell) return openBrowser(e.url);
+  // A real address takes the shell's web view; a registered app opens directly in app mode (and a sign-in link that
+  // redirects into one switches into app mode on arrival). What an agent made keeps its sandboxed frame in every shell.
+  if (e.kind === 'page' && e.url && shell) {
+    if (!appsCache.length) await loadApps();
+    const app = appFor(e.url);
+    if (app) return openApp(app.name, e.url);
+    openBrowser(e.url);
+    web.fromShown = true;
+    return;
+  }
   if (e.kind === 'page') { const src = e.url ?? await shownAt(threadId, e); return fill(frame(src), { name, tab: src, down: !e.url && file }); }
   let body;
   if (e.kind === 'file') body = shown(e, { thread: threadId, settle, openPage: () => {}, lightbox: () => {} });
@@ -685,6 +693,7 @@ async function openItem(e) {
 }
 function closePanel(popped) {
   if (!popped && history.state?.panel) return history.back();
+  web.fromShown = false;
   unmini();
   $('panel').hidden = true;
   $('settings').classList.remove('on');
@@ -791,6 +800,17 @@ globalThis.imperfectView = ({ url, title, canBack, canForward, loading }) => {
   Object.assign(web, { url, title, loading: Boolean(loading) });
   // (The browser fills the window on the phone; on the desk it floats beside the chat, his word 4 Dec.)
   // Only the browser's own page is remembered as the browser's last; an app's address stays the app's (4 Dec).
+  if (url && url !== 'about:blank' && web.fromShown && $('panel-agent').hidden && $('browser').classList.contains('in')) {
+    const app = appFor(url);
+    if (app) {
+      web.fromShown = false;
+      if (web.el) web.el.key = `app:${app.name}`;
+      $('panel-nav').hidden = $('web-go').hidden = true;
+      $('panel-name').hidden = false;
+      $('panel-name').textContent = app.name;
+      $('browser').classList.remove('in');
+    }
+  }
   if (url && url !== 'about:blank' && !web.el?.key) store.set('browser', url);
   if (url && url !== 'about:blank') { if (web.el && 'load' in web.el) web.el.url = url; $('panel-tab').href = url; $('panel-tab').hidden = Boolean(shell); if (document.activeElement !== $('web-url')) $('web-url').value = url; }
   $('web-back').disabled = !canBack; $('web-fwd').disabled = !canForward;
@@ -816,6 +836,7 @@ function go(src, step) {
   web.el = view;
 }
 function openBrowser(src) {
+  web.fromShown = false;
   if (!src && !$('panel').hidden && $('browser').classList.contains('in')) return closePanel();
   const last = store.get('browser', null);
   if (web.at < 0 && last) { web.list = [last]; web.at = 0; }
@@ -1145,9 +1166,27 @@ async function launch(app) {
   const r = await fetch('/launch', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ app }) }).then(r => r.json(), () => null);
   flash(r?.error ?? (r ? 'Opening…' : 'Offline: try again once it is back.'));
 }
+let appsCache = [];
+async function loadApps() {
+  appsCache = await fetch('/apps', { headers: auth }).then(r => r.ok ? r.json() : [], () => []);
+  return appsCache;
+}
+function appFor(url) {
+  try {
+    const u = new URL(url);
+    return appsCache.find(a => {
+      if (!a.url) return false;
+      try {
+        const b = new URL(a.url), p = b.pathname.replace(/\/+$/, '');
+        return u.origin === b.origin && (!p || u.pathname === p || u.pathname.startsWith(`${p}/`));
+      } catch { return false; }
+    }) ?? null;
+  } catch { return null; }
+}
+loadApps();
 async function appGrid() {
   const here = shell?.kind === 'electron' && ['127.0.0.1', 'localhost'].includes(location.hostname);
-  const apps = (await fetch('/apps', { headers: auth }).then(r => r.ok ? r.json() : [], () => [])).filter(a => a.url || (a.program && here));
+  const apps = (await loadApps()).filter(a => a.url || (a.program && here));
   if (!apps.length) return h('p', 'hint', 'No apps yet. An agent can add one to apps.json in your data folder.');
   const grid = h('div', 'app-grid');
   grid.append(...apps.map(({ name, url, icon }) => {

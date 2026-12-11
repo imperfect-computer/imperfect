@@ -6,6 +6,7 @@
 //   node search.mjs --since <when> [--until <when>]       read ground truth chronologically (24h, 7d, 2w, YYYY-MM-DD)
 //   node search.mjs --since <when> --until <when> <words…>  keyword search restricted to a time window
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { recordDir, root, threadsDir } from './home.mjs';
 
@@ -51,9 +52,57 @@ const mask = text => SHAPES.reduce((out, shape) => out.replace(shape, '[redacted
   .replace(/\b((?:key|token|secret|password)s?["']?\s*(?:is|[:=])?\s*["']?)[A-Za-z0-9+/_.=-]{20,}/gi, '$1[redacted]'));
 
 const stamp = t => t ? new Date(t).toLocaleString('sv').slice(0, 16) : '';
-const short = (text, n = 600) => { text = mask(text); return text.length > n ? text.slice(0, n) + '…' : text; };
+const short = (text, n = 600) => { text = mask(text); return resolveMoved(text.length > n ? text.slice(0, n) + '…' : text); };
 const his = e => e.type === 'prompt' && !['limit', 'agent', 'welcome'].includes(e.from);
 const shownLabel = e => [e.title, e.path ?? e.url].filter(Boolean).join(' — ');
+
+// Old paths from previous machines (/home/olduser/...) or projects tidy moved from ~/workbench/ into ~/archive/:
+// keep the verbatim text intact and append where the file or folder lives now.
+const HOME_PATH = /(?:(?<![\w/])~\/|(?<![\w/:])\/(?:home|Users)\/[^/\s'"`<>)\]]+\/)[^\s'"`<>)\]]+/g;
+const resolvedCache = new Map();
+let archiveDirs = null;
+function archiveRoots(home) {
+  if (archiveDirs) return archiveDirs;
+  const base = join(home, 'archive');
+  let entries = [];
+  try { entries = readdirSync(base, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name); } catch {}
+  const dated = entries.filter(n => /^workbench-\d{4}-\d{2}-\d{2}/.test(n)).sort().reverse().map(n => join(base, n));
+  const other = entries.filter(n => !/^workbench-\d{4}-\d{2}-\d{2}/.test(n)).sort().reverse().map(n => join(base, n));
+  return archiveDirs = [...dated, base, ...other];
+}
+function findMoved(raw) {
+  if (resolvedCache.has(raw)) return resolvedCache.get(raw);
+  const home = homedir();
+  const full = raw.startsWith('~/') ? join(home, raw.slice(2)) : raw;
+  let note = '';
+  if (!existsSync(full)) {
+    const rel = raw.startsWith('~/') ? raw.slice(2) : raw.replace(/^\/(?:home|Users)\/[^/]+\//, '');
+    const same = join(home, rel);
+    if (same !== full && existsSync(same)) note = ` [now: ${same}]`;
+    else {
+      const wb = /^workbench\/([^/]+)(?:\/(.*))?$/.exec(rel);
+      if (wb) {
+        const [, proj, rest = ''] = wb;
+        const roots = [join(home, 'workbench'), ...archiveRoots(home)];
+        const exact = roots.map(d => rest ? join(d, proj, rest) : join(d, proj)).find(p => p !== full && existsSync(p));
+        if (exact) note = ` [now: ${exact}]`;
+        else if (rest) {
+          const folder = roots.map(d => join(d, proj)).find(p => existsSync(p));
+          if (folder) note = ` [folder now: ${folder}]`;
+        }
+      } else {
+        const inArchive = join(home, 'archive', rel);
+        if (existsSync(inArchive)) note = ` [now: ${inArchive}]`;
+      }
+    }
+  }
+  resolvedCache.set(raw, note);
+  return note;
+}
+const resolveMoved = text => text.replace(HOME_PATH, match => {
+  const clean = match.replace(/[.,;:!?]+$/, ''), trail = match.slice(clean.length);
+  return clean + findMoved(clean) + trail;
+});
 
 // Ground-truth events as { who, person, text } (null for tool steps, thinking, housekeeping).
 function entryOf(e) {
@@ -81,7 +130,7 @@ function printGroundTruth(events) {
     const item = entryOf(e);
     if (!item) continue;
     console.log(`${stamp(e.t)}  ${item.who}:`);
-    console.log(`  ${mask(item.text).replaceAll('\n', '\n  ')}`);
+    console.log(`  ${resolveMoved(mask(item.text)).replaceAll('\n', '\n  ')}`);
   }
 }
 
