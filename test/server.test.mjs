@@ -96,6 +96,12 @@ test('a shown file, whole and in a range; nothing that was not shown', async () 
   assert.equal(kept.status, 200);
   assert.equal(await kept.text(), 'kept-bytes');
   assert.match(kept.headers.get('content-disposition'), /filename="moved\.png"/);
+  // /thumb serves shown images (including kept copies) and refuses non-visual files or unauthenticated requests.
+  assert.equal((await fetch(`http://${base}/thumb?thread=shown1&seq=5`)).status, 401);
+  const thumb = await fetch(`http://${base}/thumb?thread=shown1&seq=5`, { headers: auth });
+  assert.equal(thumb.status, 200);
+  assert.equal(await thumb.text(), 'kept-bytes');
+  assert.equal((await fetch(`http://${base}/thumb?thread=shown1&seq=4`, { headers: auth })).status, 404);
 });
 
 test('an upload lands in the thread\'s uploads and can be fetched back', async () => {

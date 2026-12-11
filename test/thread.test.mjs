@@ -169,6 +169,7 @@ test('the kernel tools through the stdio MCP server', async () => {
   assert.deepEqual(shownEvent, { ...events.find(e => e.type === 'shown'), path: join(cwd, 'dot.png'), kind: 'image', title: 'a dot' });
   assert.ok(shownEvent.kept, 'non-page shown file is kept in thread shown/');
   assert.equal((await import('node:fs')).readFileSync(join(threadDir(id), 'shown', shownEvent.kept)).equals(PNG), true);
+  assert.deepEqual(readMeta(id).shown, [{ seq: shownEvent.seq, kind: 'image', title: 'a dot' }]);
   const missing = await call('tools/call', { name: 'show', arguments: { path: 'nothing.png' } });
   assert.equal(missing.result.isError, true);
   await call('tools/call', { name: 'notify', arguments: { title: 'Done', body: 'the render finished' } });

@@ -49,7 +49,7 @@
 :root[data-corners="square"] { --r-xs: 0px; --r-s: 0px; --r: 0px; --r-surface: 0px; --r-pill: 0px; --r-round: 0; --corner: round; }
 [data-corners="square"] audio::-webkit-media-controls-enclosure { border-radius: 0; }
 /* Fixed-radius shapes, continuous where the browser draws it. */
-.ask, #panel, #sheet, #menu, .shown:has(> :is(img, video, audio)), .row, .mine, .thumb, .chip, .out, .md pre, .tray-item img, .pair code, .instructions, #offline { corner-shape: var(--corner); }
+.ask, #panel, #sheet, #menu, .shown:has(> :is(img, video, audio)), .row, .mine, .thumb, .preview, .chip, .out, .md pre, .tray-item img, .pair code, .instructions, #offline { corner-shape: var(--corner); }
 
 /* Icons are line masks in the ink. */
 .icon { --i: none; }
@@ -153,6 +153,12 @@ a { color: var(--accent-mark); }
 .row-line { display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .stop { margin: -6px; }
 .row-line .tally { display: none; }
+.previews { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.ask .previews { margin: 0 0 12px; }
+.preview { position: relative; width: 52px; height: 52px; border-radius: var(--r-s); overflow: hidden; background: #1a1a1a; box-shadow: 0 0 0 1px var(--frost-edge); flex: none; }
+.preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.preview.video::after { content: ''; position: absolute; inset: 0; margin: auto; width: 20px; height: 20px; border-radius: 50%; background: rgb(0 0 0 / 0.55) url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'><path d='M9 7l9 5-9 5z'/></svg>") center / 14px 14px no-repeat; }
+.preview-more { font-size: 12px; color: var(--muted); padding: 0 4px; font-variant-numeric: tabular-nums; }
 .needs { color: var(--accent-mark); font-weight: 500; }
 .dot { width: 8px; height: 8px; margin: 0 4px; border-radius: var(--r-round); background: var(--accent-mark); }
 .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--accent-mark); font-size: 14px; text-decoration: none; }

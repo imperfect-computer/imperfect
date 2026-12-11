@@ -89,6 +89,8 @@ function fallbackTitle(blocks) {
 }
 function summarize(e) {
   if (e.type === 'thread.started') { meta.using = e.model ?? null; if (e.session) meta.session = e.session; if (e.models?.length) meta.models = e.models; }
+  // A new prompt from the person starts a fresh turn: clear the previous turn's visual preview strip.
+  else if (e.type === 'prompt' && [null, 'page', 'answer', 'carry'].includes(e.from ?? null) && meta.shown?.length) { meta.shown = []; return summarize(e) || true; }
   // His own message answers the agent's open questions in words (offers wait until answered or discarded).
   else if (e.type === 'prompt' && [null, 'page'].includes(e.from ?? null) && meta.asked.some(q => q.by === 'agent' && !q.offer)) { meta.asked = meta.asked.filter(q => q.by !== 'agent' || q.offer); return summarize(e) || true; }
   // A prompt (his, an agent's, a carry or a limit's "continue") takes the thread up again: whatever held it apart ends.
@@ -104,6 +106,7 @@ function summarize(e) {
   else if ((e.type === 'turn.ended' && e.reason === 'error' || e.type === 'notice' && e.level === 'error') && SIGNED_OUT.test(e.error ?? e.text ?? '')) meta.blocked = { seq: e.seq, kind: 'signin' };
   else if (e.type === 'prompt' && !meta.title) meta.title = fallbackTitle(e.blocks);
   else if (e.type === 'message') meta.last = { seq: e.seq, t: e.t, text: e.text.slice(0, 200) };
+  else if (e.type === 'shown' && ['image', 'video'].includes(e.kind)) meta.shown = [...(meta.shown ?? []), { seq: e.seq, kind: e.kind, title: e.title ?? null }].slice(-12);
   else if (e.type === 'question.asked') meta.asked.push({ id: e.id, question: e.questions[0]?.question ?? '', options: e.questions[0]?.options ?? [], seq: e.seq, by: e.by ?? 'harness', ...(e.offer ? { offer: true } : {}) });
   else if (e.type === 'permission.asked') meta.asked.push({ id: e.id, question: e.title, options: e.options.map(label => ({ label })), seq: e.seq, by: 'harness' });
   else if (e.type === 'answered') meta.asked = meta.asked.filter(q => q.id !== e.id);

@@ -122,9 +122,10 @@ function gotThreads(threads) {
   if (state.view?.ready) render({});
 }
 const thread = id => state.threads.find(t => t.id === id);
+const newestSeq = t => Math.max(t?.last?.seq ?? 0, ...(t?.shown ?? []).map(s => s.seq));
 function markSeen() {
-  const t = state.view && thread(state.view.id);
-  if (t?.last && !document.hidden && seen[t.id] !== t.last.seq) { seen[t.id] = t.last.seq; store.set('seen', seen); drawDash(); }
+  const t = state.view && thread(state.view.id), top = newestSeq(t);
+  if (top && !document.hidden && seen[t.id] !== top) { seen[t.id] = top; store.set('seen', seen); drawDash(); }
 }
 const doingLine = (d, el) => {
   // The turn has ended but work runs on: name it, the first running agent or job.
@@ -137,13 +138,34 @@ const doingLine = (d, el) => {
   if (d?.at) { const q = h('span', 'quiet', quiet(d.at)); q.dataset.at = d.at; el.append(q); }
   return el;
 };
+// Compact thumbnail strip for unread shown visuals (dashboard rows and Waiting on you cards); tapping opens it directly.
+function previewStrip(threadId, items) {
+  if (!items?.length) return null;
+  const shown = items.slice(-4), extra = items.length - shown.length, strip = h('div', 'previews');
+  for (const s of shown) {
+    const b = h('button', s.kind === 'video' ? 'preview video' : 'preview');
+    b.type = 'button';
+    b.setAttribute('aria-label', s.title || (s.kind === 'video' ? 'Open video' : 'Open image'));
+    const img = h('img');
+    img.src = `/thumb?thread=${threadId}&seq=${s.seq}`;
+    img.alt = s.title || '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.onerror = () => img.remove();
+    b.append(img);
+    b.onclick = e => { e.stopPropagation(); openItem({ thread: threadId, seq: s.seq, kind: s.kind, title: s.title }); };
+    strip.append(b);
+  }
+  if (extra > 0) strip.append(h('span', 'preview-more', `+${extra}`));
+  return strip;
+}
 // One way a row looks: the harness's mark, the title on one line, one quiet line under it, what it needs at its end.
-function row(t, line, end) {
+function row(t, line, end, extra) {
   const el = h('div', 'row'), main = h('span', 'row-main'), top = h('span', 'row-top');
   el.tabIndex = 0; el.setAttribute('role', 'link');
   top.append(h('span', 'row-title', t.title || 'New thread'));
   if (!t.busy) top.append(h('span', 'row-time', ago(t.last?.t ?? t.created)));
-  main.append(top, line);
+  main.append(top, line, ...(extra ? [extra] : []));
   el.append(mark(t.harness), main, end ?? '');
   el.onclick = () => openThread(t.id);
   el.onkeydown = e => { if (e.key === 'Enter') openThread(t.id); };
@@ -199,14 +221,16 @@ function drawDash() {
     if (t.blocked || t.interrupted) line.append(h('span', 'needs', t.blocked?.kind === 'signin' ? 'signed out' : t.blocked ? 'usage limit' : 'interrupted'));
     else line.append(h('span', 'what', t.last?.text.replace(/\s+/g, ' ') ?? ''));
     const needs = t.asked.filter(q => !q.offer).length + (t.blocked || (t.interrupted && !t.busy) ? 1 : 0);
-    const el = row(t, line, needs ? h('span', 'asked', String(needs)) : t.last && t.last.seq > (seen[t.id] ?? 0) ? h('span', 'dot') : null);
+    const unread = newestSeq(t) > (seen[t.id] ?? 0);
+    const visuals = (t.shown ?? []).filter(s => s.seq > (seen[t.id] ?? 0));
+    const el = row(t, line, needs ? h('span', 'asked', String(needs)) : unread ? h('span', 'dot') : null, previewStrip(t.id, visuals));
     if (!t.archived && !t.busy) swipeAway(el, t);
     return el;
   };
   // Only active sessions are on the dashboard (his word): one that needs him, has a reply he has not seen, or was
   // used in the last day. The rest, put away or just old, wait behind one quiet line.
   const active = t => !t.archived && (t.asked.length || t.blocked || t.interrupted
-    || (t.last && t.last.seq > (seen[t.id] ?? 0)) || Date.now() - (t.last?.t ?? t.created) < 864e5);
+    || newestSeq(t) > (seen[t.id] ?? 0) || Date.now() - (t.last?.t ?? t.created) < 864e5);
   const shelf = rest.filter(active), away = rest.filter(t => !active(t));
   $('threads').replaceChildren(...shelf.map(quietRow));
   $('away').replaceChildren(...(state.showAway ? away.map(quietRow) : []));
@@ -227,7 +251,7 @@ function drawWaiting() {
   // His open questions, and threads stopped until he acts (blocked, interrupted).
   const asked = state.threads.filter(t => !t.archived).flatMap(t => [
     ...(t.blocked || (t.interrupted && !t.busy) ? [{ id: `stop:${t.id}:${t.blocked?.seq ?? 'cut'}`, stop: t.blocked?.kind ?? 'interrupted', seq: t.blocked?.seq }] : []),
-    ...t.asked].map(q => ({ ...q, thread: t.id, title: t.title, harness: t.harness })));
+    ...t.asked].map(q => ({ ...q, thread: t.id, title: t.title, harness: t.harness, shown: t.shown ?? [] })));
   // What an agent offered to improve waits apart, under Offered; it does not count as waiting on him.
   const offers = asked.filter(q => q.offer), waiting = asked.filter(q => !q.offer);
   $('waiting').hidden = !waiting.length;
@@ -252,6 +276,15 @@ function drawWaiting() {
     const card = waitingCards.get(q.id);
     const label = card.querySelector('.from span');
     if (label) label.textContent = q.title || 'New thread';
+    if (!q.stop) {
+      const key = (q.shown ?? []).map(s => s.seq).join(',');
+      if (card.dataset.shownKey !== key) {
+        card.dataset.shownKey = key;
+        card.querySelector('.previews')?.remove();
+        const strip = previewStrip(q.thread, q.shown);
+        if (strip) { const qEl = card.querySelector('.q'); qEl ? qEl.after(strip) : card.append(strip); }
+      }
+    }
     if (!answering.has(q.id)) card.update({ open: true });
     return card;
   };
@@ -671,7 +704,7 @@ function fill(body, { name = '', tab, down, browser = false }) {
   place();
 }
 async function openItem(e) {
-  const threadId = state.view?.id, name = e.title || (e.path ?? e.url ?? '').split('/').pop();
+  const threadId = e.thread ?? state.view?.id, name = e.title || (e.path ?? e.url ?? '').split('/').pop();
   const file = e.src ?? `/file?thread=${threadId}&seq=${e.seq}`;
   // A real address takes the shell's web view; a registered app opens directly in app mode (and a sign-in link that
   // redirects into one switches into app mode on arrival). What an agent made keeps its sandboxed frame in every shell.

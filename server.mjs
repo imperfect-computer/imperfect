@@ -3,7 +3,7 @@
 // hears voice. It holds no state but the pairing secret.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { connect } from 'node:net';
@@ -116,7 +116,7 @@ async function threads() {
       return { ...m, id, title: m.title ?? null, busy: Boolean(live), doing: live ? m.doing ?? null : null,
         interrupted: Boolean(m.interrupted || (m.busy && !live)), blocked: m.blocked ?? null, asked: m.asked ?? [], last: m.last ?? null,
         archived: Boolean(m.archived), using: m.using ?? null, model: m.model ?? null, effort: m.effort ?? null, fast: m.fast ?? null, mode: m.mode ?? 'auto',
-        notified: m.notified ?? null, limits: m.limits ?? null };
+        notified: m.notified ?? null, limits: m.limits ?? null, shown: Array.isArray(m.shown) ? m.shown : [] };
     } catch { return null; }
   }));
   return all.filter(Boolean).sort((a, b) => (b.last?.t ?? b.created) - (a.last?.t ?? a.created));
@@ -168,6 +168,27 @@ async function shownBeside(path) {
   const dir = realpathSync(dirname(event.path)), file = resolve(dir, ...parts);
   if (file === secretFile) return null;
   return file.startsWith(dir + sep) && existsSync(file) && realpathSync(file).startsWith(dir + sep) && statSync(file).isFile() ? file : null;
+}
+
+// One cached JPEG frame for a shown video, so the dashboard never downloads whole MP4s just for thumbnails.
+const thumbing = new Map();
+function videoThumb(thread, seq, file) {
+  const dir = join(threadDir(thread), 'shown'), dest = join(dir, `.thumb-${seq}.jpg`);
+  if (existsSync(dest)) return Promise.resolve(dest);
+  if (thumbing.has(dest)) return thumbing.get(dest);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${dest}.${randomUUID().slice(0, 8)}.tmp`;
+  const run = ss => new Promise(ok => execFile('ffmpeg', ['-y', '-loglevel', 'error', '-ss', ss, '-i', file, '-frames:v', '1', '-vf', "scale='min(320,iw)':-2", '-q:v', '4', '-f', 'image2', tmp], { timeout: 10_000 }, e => ok(!e && existsSync(tmp) && statSync(tmp).size > 0)));
+  const job = (async () => {
+    try {
+      if (!(await run('0.5')) && !(await run('0'))) return null;
+      renameSync(tmp, dest);
+      return dest;
+    } catch { return null; }
+    finally { try { unlinkSync(tmp); } catch {} thumbing.delete(dest); }
+  })();
+  thumbing.set(dest, job);
+  return job;
 }
 
 // A file's bytes, the range asked for or whole: film plays and seeks.
@@ -273,7 +294,7 @@ const http = createServer(async (req, res) => {
   }
   if (!authorized(req)) return res.writeHead(401).end();
   try {
-    if (['/upload', '/file'].includes(path) && (!validId(thread) || !existsSync(threadDir(thread)))) return json(res, 404, { error: 'no such thread' });
+    if (['/upload', '/file', '/thumb'].includes(path) && (!validId(thread) || !existsSync(threadDir(thread)))) return json(res, 404, { error: 'no such thread' });
     if (path === '/upload' && req.method === 'PUT') {
       const dir = join(threadDir(thread), 'uploads');
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -291,6 +312,18 @@ const http = createServer(async (req, res) => {
       if (!file || !existsSync(file) || !statSync(file).isFile()) return json(res, 404, { error: 'nothing shown there' });
       const label = upload ? basename(file).replace(/^[0-9a-f]{8}-/, '') : basename(event.path ?? file);
       return sendFile(req, res, file, 'sandbox', label);
+    }
+    if (path === '/thumb' && ['GET', 'HEAD'].includes(req.method)) {
+      const seq = Number(url.searchParams.get('seq'));
+      const event = await eventAt(thread, seq);
+      const file = event?.type === 'shown' ? (event.path && existsSync(event.path) ? event.path : event.kept ? join(threadDir(thread), 'shown', basename(event.kept)) : null) : null;
+      if (!file || !existsSync(file) || !statSync(file).isFile()) return json(res, 404, { error: 'nothing shown there' });
+      if (event.kind === 'image') return sendFile(req, res, file, 'sandbox', basename(event.path ?? file));
+      if (event.kind === 'video') {
+        const poster = await videoThumb(thread, seq, file);
+        return poster ? sendFile(req, res, poster, 'sandbox', `thumb-${seq}.jpg`) : res.writeHead(404).end();
+      }
+      return res.writeHead(404).end();
     }
     if (path === '/browse' && req.method === 'POST') {
       let action;
