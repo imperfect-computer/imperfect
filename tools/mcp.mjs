@@ -22,11 +22,11 @@ const TOOLS = [
       + '`see` gives a picture of what the browser shows (its pictures, a preview, the layout), or of one element with `ref`. '
       + 'Refs hold only for that page: look again after it changes. `type` replaces what is in the field (`submit` presses Enter after). '
       + '`upload` puts files from this computer (`path`, or `paths` for several) into the page\'s file field, no picker: `ref` is the field or the button that would open the picker. '
-      + 'If the person named a browser (desk or phone), pass it as `window`; otherwise leave it out (defaults to desk when open, else phone). '
+      + 'If the person named a browser (desk/PC, laptop, or phone), pass it as `window`; otherwise leave it out (always prefers the local PC desk when open, then laptop, then phone). '
       + 'Ask the person before sending, buying, posting or deleting anything. If no imperfect window is open it says so: tell them.',
     inputSchema: { type: 'object', required: ['action'], properties: {
       action: { type: 'string', enum: ['open', 'look', 'see', 'click', 'type', 'key', 'scroll', 'back', 'forward', 'upload'] },
-      window: { type: 'string', enum: ['desk', 'phone'], description: 'only when the person named which browser' },
+      window: { type: 'string', enum: ['desk', 'laptop', 'phone'], description: 'only when the person named which browser (desk=PC, laptop=remote desk, phone)' },
       url: { type: 'string', description: 'open: an address, or words to search for' }, ref: { type: 'number', description: 'click, type, upload, see: the number look gave it' },
       path: { type: 'string', description: 'upload: a file' }, paths: { type: 'array', items: { type: 'string' }, description: 'upload: several files' },
       text: { type: 'string', description: 'type: what to type' }, submit: { type: 'boolean', description: 'type: press Enter after' },
