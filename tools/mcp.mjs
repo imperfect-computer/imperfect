@@ -31,6 +31,8 @@ const TOOLS = [
       path: { type: 'string', description: 'upload: a file' }, paths: { type: 'array', items: { type: 'string' }, description: 'upload: several files' },
       text: { type: 'string', description: 'type: what to type' }, submit: { type: 'boolean', description: 'type: press Enter after' },
       key: { type: 'string', description: 'key: Enter, Escape, Tab, ArrowDown, PageDown…' }, dy: { type: 'number', description: 'scroll: pixels down, negative for up (default most of a screen)' } } } },
+  { name: 'title', description: 'Check or update this thread\'s short title on the dashboard (3–6 clear, concise words naming what is being worked on). Leave `title` out to read the current title; pass `title` to set or update it.',
+    inputSchema: { type: 'object', properties: { title: { type: 'string', description: '3–6 clear, concise words naming what is being worked on here' } } } },
 ];
 
 // The browser goes to the server, which hands it to the person's window.

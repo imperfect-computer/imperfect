@@ -69,8 +69,8 @@ test('a prompt, its title and its last message', async () => {
   assert.equal(meta.last.text, 'heard: tools first, please');
 });
 
-test('the thread says when the harness did not load all four kernel tools', async () => {
-  assert.match((await event('notice', e => /kernel|imperfect's/.test(e.text))).text, /imperfect's notify, browser tools/);
+test('the thread says when the harness did not load all kernel tools', async () => {
+  assert.match((await event('notice', e => /kernel|imperfect's/.test(e.text))).text, /imperfect's notify, browser, title tools/);
 });
 
 test('the working line: what it is doing, since his prompt, its agents and jobs; then nothing', async () => {
@@ -158,7 +158,11 @@ function mcp(more = {}) {
 test('the kernel tools through the stdio MCP server', async () => {
   const call = mcp();
   assert.equal((await call('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'imperfect');
-  assert.deepEqual((await call('tools/list')).result.tools.map(t => t.name), ['show', 'ask', 'notify', 'browser']);
+  assert.deepEqual((await call('tools/list')).result.tools.map(t => t.name), ['show', 'ask', 'notify', 'browser', 'title']);
+  assert.equal((await call('tools/call', { name: 'title', arguments: {} })).result.content[0].text, 'tools first, please');
+  assert.equal((await call('tools/call', { name: 'title', arguments: { title: 'Shift phone reel' } })).result.content[0].text, 'titled: Shift phone reel');
+  assert.equal(readMeta(id).title, 'Shift phone reel');
+  assert.equal((await call('tools/call', { name: 'title', arguments: {} })).result.content[0].text, 'Shift phone reel');
   const shown = await call('tools/call', { name: 'show', arguments: { path: 'dot.png', title: 'a dot' } });
   assert.equal(shown.result.content[0].text, 'shown');
   const shownEvent = await event('shown');

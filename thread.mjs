@@ -80,6 +80,13 @@ function emit(event) {
 // The summary windows list threads by: title, busy, open questions, the latest message.
 // A blocker that needs him: signed out, or a limit that will not lift by itself.
 const SIGNED_OUT = /not logged in|log ?in\b|sign(?:ed)? ?in|invalid api key|unauthori[sz]ed|\b401\b|authenticat|not using a Claude subscription/i;
+// Placeholder title from the first spoken/typed prompt: strip leading filler words until the agent names it cleanly.
+const FILLER = /^(?:(?:okay|ok|alright|right|so|well|hey|hi|hello|um+|uh+|er+|hmm+|like|yeah|yep|actually|basically|you know)\b[\s,.:;-]*)+/i;
+function fallbackTitle(blocks) {
+  const raw = blocks.map(b => b.text ?? '').join(' ').replace(/\s+/g, ' ').trim();
+  const clean = raw.replace(FILLER, '').trim() || raw;
+  return clean.split(/\s+/).slice(0, 8).join(' ').slice(0, 80);
+}
 function summarize(e) {
   if (e.type === 'thread.started') { meta.using = e.model ?? null; if (e.session) meta.session = e.session; if (e.models?.length) meta.models = e.models; }
   // His own message answers the agent's open questions in words (offers wait until answered or discarded).
@@ -95,7 +102,7 @@ function summarize(e) {
   }
   else if (e.type === 'notify') meta.notified = { seq: e.seq, title: e.title, body: e.body, t: e.t };
   else if ((e.type === 'turn.ended' && e.reason === 'error' || e.type === 'notice' && e.level === 'error') && SIGNED_OUT.test(e.error ?? e.text ?? '')) meta.blocked = { seq: e.seq, kind: 'signin' };
-  else if (e.type === 'prompt' && !meta.title) meta.title = e.blocks.map(b => b.text ?? '').join(' ').trim().split(/\s+/).slice(0, 8).join(' ').slice(0, 80);
+  else if (e.type === 'prompt' && !meta.title) meta.title = fallbackTitle(e.blocks);
   else if (e.type === 'message') meta.last = { seq: e.seq, t: e.t, text: e.text.slice(0, 200) };
   else if (e.type === 'question.asked') meta.asked.push({ id: e.id, question: e.questions[0]?.question ?? '', options: e.questions[0]?.options ?? [], seq: e.seq, by: e.by ?? 'harness', ...(e.offer ? { offer: true } : {}) });
   else if (e.type === 'permission.asked') meta.asked.push({ id: e.id, question: e.title, options: e.options.map(label => ({ label })), seq: e.seq, by: 'harness' });
@@ -179,7 +186,7 @@ function openSession() {
     // The harness says which kernel tools it loaded; a missing one is said plainly.
     loaded: names => {
       if (own !== session) return;
-      const missing = ['show', 'ask', 'notify', 'browser'].filter(n => !names.includes(n));
+      const missing = ['show', 'ask', 'notify', 'browser', 'title'].filter(n => !names.includes(n));
       if (missing.length) emit({ type: 'notice', level: 'warn', text: `The harness did not load imperfect's ${missing.join(', ')} tool${missing.length > 1 ? 's' : ''}.` });
     },
   });
@@ -240,6 +247,13 @@ function tool(name, args = {}) {
     return 'asked; carry on, the answer will arrive as a message';
   }
   if (name === 'notify') { emit({ type: 'notify', title: String(args.title ?? ''), body: String(args.body ?? '') }); return 'sent'; }
+  if (name === 'title') {
+    const raw = args.title == null ? '' : oneLine(args.title).replace(/^["'`]+|["'`]+$/g, '').slice(0, 80);
+    if (!raw) return meta.title || '';
+    meta.title = raw;
+    writeMeta(id, meta);
+    return `titled: ${raw}`;
+  }
   throw new Error(`no tool ${name}`);
 }
 

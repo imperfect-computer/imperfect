@@ -250,6 +250,8 @@ function drawWaiting() {
       waitingCards.set(q.id, card);
     }
     const card = waitingCards.get(q.id);
+    const label = card.querySelector('.from span');
+    if (label) label.textContent = q.title || 'New thread';
     if (!answering.has(q.id)) card.update({ open: true });
     return card;
   };
